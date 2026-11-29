@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/isaias-alt/vexillum/internal/cmdname"
 	"github.com/isaias-alt/vexillum/internal/models"
@@ -32,11 +33,14 @@ or names an unknown harness is an error naming the file and field.
 `
 
 // profileSummary is the parenthesized part of a profile's line: model and
-// effort, plus the harness when the profile sets one explicitly.
+// effort, plus the harness and fallback chain when the profile sets them.
 func profileSummary(p models.Profile) string {
 	summary := p.Model + ", " + p.Effort
 	if p.Harness != "" {
 		summary += ", harness " + p.Harness
+	}
+	if len(p.Fallback) > 0 {
+		summary += ", fallback " + strings.Join(p.Fallback, " -> ")
 	}
 	return summary
 }

@@ -188,11 +188,23 @@ type Profile struct {
 	// Harness is the profile's explicit harness name, or "" when no layer
 	// set one, which means soldier.HarnessClaude.
 	Harness string
+	// Fallback is the optional ordered list of fallback profile names tried
+	// deterministically when this profile's harness is unavailable (quota,
+	// unpaid subscription, auth failure, rate limit, or missing binary).
+	Fallback []string
 }
 
 // Choice is a model and effort to pass to the harness, and the harness name
 // to run them on ("" means soldier.HarnessClaude).
 type Choice struct {
+	Model   string
+	Effort  string
+	Harness string
+}
+
+// ProfileChoice is one resolved profile entry in a deterministic fallback chain.
+type ProfileChoice struct {
+	Profile string
 	Model   string
 	Effort  string
 	Harness string
@@ -223,6 +235,51 @@ func (t Table) Lookup(name string) (Choice, error) {
 	return Choice{}, fmt.Errorf("unknown profile %q (valid profiles: %s)", name, strings.Join(t.Names(), ", "))
 }
 
+// ResolveChain returns the ordered, cycle-free list of profiles starting with
+// name followed by its explicit fallback profiles (transitively, deduplicated
+// in first-seen order). For DefaultName, returns a single-element slice.
+func (t Table) ResolveChain(name string) ([]ProfileChoice, error) {
+	if name == DefaultName {
+		return []ProfileChoice{{
+			Profile: DefaultName,
+			Model:   t.Default.Model,
+			Effort:  t.Default.Effort,
+			Harness: t.Default.Harness,
+		}}, nil
+	}
+	byName := make(map[string]Profile, len(t.Profiles))
+	for _, p := range t.Profiles {
+		byName[p.Name] = p
+	}
+	if _, ok := byName[name]; !ok {
+		return nil, fmt.Errorf("unknown profile %q (valid profiles: %s)", name, strings.Join(t.Names(), ", "))
+	}
+	var chain []ProfileChoice
+	seen := map[string]bool{}
+	var walk func(string)
+	walk = func(cur string) {
+		if seen[cur] {
+			return
+		}
+		p, ok := byName[cur]
+		if !ok {
+			return
+		}
+		seen[cur] = true
+		chain = append(chain, ProfileChoice{
+			Profile: p.Name,
+			Model:   p.Model,
+			Effort:  p.Effort,
+			Harness: p.Harness,
+		})
+		for _, next := range p.Fallback {
+			walk(next)
+		}
+	}
+	walk(name)
+	return chain, nil
+}
+
 // Names lists every valid --profile value, DefaultName last.
 func (t Table) Names() []string {
 	names := make([]string, 0, len(t.Profiles)+1)
@@ -240,10 +297,11 @@ type layer struct {
 }
 
 type profileLayer struct {
-	Model   *string `json:"model"`
-	Effort  *string `json:"effort"`
-	When    *string `json:"when"`
-	Harness *string `json:"harness"`
+	Model    *string   `json:"model"`
+	Effort   *string   `json:"effort"`
+	When     *string   `json:"when"`
+	Harness  *string   `json:"harness"`
+	Fallback *[]string `json:"fallback"`
 }
 
 type choiceLayer struct {
@@ -288,6 +346,9 @@ func Load(projectDir, vexillumHome string) (Table, error) {
 			return Table{}, err
 		}
 		sources = append(sources, path)
+	}
+	if err := acc.validateFallbacks(sources); err != nil {
+		return Table{}, err
 	}
 	return acc.table(sources), nil
 }
@@ -466,6 +527,24 @@ func (a *accumulator) apply(where string, l layer) error {
 		if p.Harness != nil {
 			cur.Harness = *p.Harness
 		}
+		if p.Fallback != nil {
+			seen := map[string]bool{}
+			cleaned := make([]string, 0, len(*p.Fallback))
+			for _, target := range *p.Fallback {
+				if strings.TrimSpace(target) == "" {
+					return fmt.Errorf(`%s: profiles["%s"].fallback: entries must not be empty`, where, name)
+				}
+				if target == DefaultName {
+					return fmt.Errorf(`%s: profiles["%s"].fallback: %q cannot be a fallback target, name an explicit profile`, where, name, DefaultName)
+				}
+				if seen[target] {
+					return fmt.Errorf(`%s: profiles["%s"].fallback: duplicate target %q`, where, name, target)
+				}
+				seen[target] = true
+				cleaned = append(cleaned, target)
+			}
+			cur.Fallback = cleaned
+		}
 		if err := checkProfileValues(where, cur, p); err != nil {
 			return err
 		}
@@ -476,6 +555,55 @@ func (a *accumulator) apply(where string, l layer) error {
 		}
 		if l.Default.Effort != nil {
 			a.def.Effort = *l.Default.Effort
+		}
+	}
+	return nil
+}
+
+// validateFallbacks verifies after all layers are merged that every fallback
+// target names an existing profile and that no fallback chain forms a cycle.
+func (a *accumulator) validateFallbacks(sources []string) error {
+	where := "built-in defaults"
+	if len(sources) > 0 {
+		where = sources[len(sources)-1]
+	}
+	names := make([]string, 0, len(a.profiles))
+	for name := range a.profiles {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		p := a.profiles[name]
+		for _, target := range p.Fallback {
+			if _, ok := a.profiles[target]; !ok {
+				return fmt.Errorf(`%s: profiles["%s"].fallback: unknown profile %q`, where, name, target)
+			}
+		}
+	}
+	// Cycle detection (3-color DFS: 0=unvisited, 1=visiting, 2=done).
+	color := map[string]int{}
+	var dfs func(string, []string) error
+	dfs = func(cur string, trail []string) error {
+		color[cur] = 1
+		trail = append(trail, cur)
+		for _, next := range a.profiles[cur].Fallback {
+			if color[next] == 1 {
+				return fmt.Errorf(`%s: profiles["%s"].fallback: cycle detected (%s -> %s)`, where, cur, strings.Join(trail, " -> "), next)
+			}
+			if color[next] == 0 {
+				if err := dfs(next, trail); err != nil {
+					return err
+				}
+			}
+		}
+		color[cur] = 2
+		return nil
+	}
+	for _, name := range names {
+		if color[name] == 0 {
+			if err := dfs(name, nil); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

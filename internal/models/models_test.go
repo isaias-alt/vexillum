@@ -566,3 +566,93 @@ func TestHarness_InvalidValues(t *testing.T) {
 		})
 	}
 }
+
+func TestFallbackChain_ValidAndResolved(t *testing.T) {
+	project, home := layout(t)
+	writeModels(t, projectModels(project), `{
+		"profiles": {
+			"scout-facts": {
+				"fallback": ["scout-facts-oc", "scout-facts-agy"]
+			},
+			"scout-facts-oc": {
+				"harness": "opencode",
+				"model": "opencode/deepseek-v4.1-flash-free",
+				"effort": "low",
+				"when": "Fallback on OpenCode",
+				"fallback": ["scout-facts-agy"]
+			},
+			"scout-facts-agy": {
+				"harness": "agy",
+				"model": "gemini-4-neon-low",
+				"effort": "low",
+				"when": "Fallback on agy"
+			}
+		}
+	}`)
+
+	table, err := Load(project, home)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	chain, err := table.ResolveChain("scout-facts")
+	if err != nil {
+		t.Fatalf("ResolveChain: %v", err)
+	}
+	if len(chain) != 3 {
+		t.Fatalf("len(chain) = %d, want 3: %+v", len(chain), chain)
+	}
+	if chain[0].Profile != "scout-facts" || chain[0].Harness != "" || chain[0].Model != "haiku" {
+		t.Errorf("chain[0] = %+v", chain[0])
+	}
+	if chain[1].Profile != "scout-facts-oc" || chain[1].Harness != "opencode" {
+		t.Errorf("chain[1] = %+v", chain[1])
+	}
+	if chain[2].Profile != "scout-facts-agy" || chain[2].Harness != "agy" || chain[2].Model != "gemini-4-neon-low" {
+		t.Errorf("chain[2] = %+v", chain[2])
+	}
+}
+
+func TestFallbackChain_Invalid(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name:    "unknown fallback target",
+			content: `{"profiles": {"scout-facts": {"fallback": ["does-not-exist"]}}}`,
+			want:    "does-not-exist",
+		},
+		{
+			name:    "self fallback rejected",
+			content: `{"profiles": {"scout-facts": {"fallback": ["scout-facts"]}}}`,
+			want:    "cycle",
+		},
+		{
+			name: "cycle rejected",
+			content: `{"profiles": {
+				"a": {"model": "haiku", "effort": "low", "when": "a", "fallback": ["b"]},
+				"b": {"model": "sonnet", "effort": "medium", "when": "b", "fallback": ["a"]}
+			}}`,
+			want: "cycle",
+		},
+		{
+			name:    "duplicate fallback rejected",
+			content: `{"profiles": {"scout-facts": {"fallback": ["scout-judgment", "scout-judgment"]}}}`,
+			want:    "duplicate",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			project, home := layout(t)
+			writeModels(t, projectModels(project), c.content)
+			_, err := Load(project, home)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(strings.ToLower(err.Error()), c.want) {
+				t.Errorf("error %q does not contain %q", err, c.want)
+			}
+		})
+	}
+}

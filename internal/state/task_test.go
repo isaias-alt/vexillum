@@ -480,6 +480,9 @@ func TestOwnedKeys_CoversEveryTaskField(t *testing.T) {
 	task.CommanderProject, task.CommanderPane = "/home/projects/a-1", "w1:p1"
 	task.Backend = "hc"
 	task.Failure = &TaskFailure{Class: FailureQuotaExhausted, Summary: "cap"}
+	task.Profile = "scout-facts"
+	task.FallbackChain = []FallbackCandidate{{Profile: "scout-facts-agy", Harness: "agy", Model: "gemini-4-neon-low", Effort: "low"}}
+	task.FailoverAttempts = []FailoverAttempt{{Profile: "scout-facts-oc", Harness: "opencode", Class: FailureQuotaExhausted, FailedAt: now}}
 
 	data, err := json.Marshal(task)
 	if err != nil {

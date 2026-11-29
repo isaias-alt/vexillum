@@ -278,6 +278,37 @@ type Task struct {
 	// Nil for tasks that succeeded, blocked on a real decision, or failed
 	// for an unclassified reason. Purely additive, no SchemaVersion bump needed.
 	Failure *TaskFailure `json:"failure,omitempty"`
+
+	// Profile is the models.json profile name selected at dispatch, when any.
+	// FallbackChain snapshots the remaining untried profiles from that
+	// profile's explicit models.json fallback list so sentinel failover is
+	// deterministic and restart-proof. FailoverAttempts records each prior
+	// failed attempt that triggered failover. Purely additive, no SchemaVersion
+	// bump needed.
+	Profile          string              `json:"profile,omitempty"`
+	FallbackChain    []FallbackCandidate `json:"fallback_chain,omitempty"`
+	FailoverAttempts []FailoverAttempt   `json:"failover_attempts,omitempty"`
+}
+
+// FallbackCandidate is one remaining profile in a task's explicit fallback
+// chain snapshotted at dispatch.
+type FallbackCandidate struct {
+	Profile string `json:"profile,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+}
+
+// FailoverAttempt records one previous harness/profile attempt that failed
+// with a classified unavailability error before failing over.
+type FailoverAttempt struct {
+	Profile  string       `json:"profile,omitempty"`
+	Harness  string       `json:"harness,omitempty"`
+	Model    string       `json:"model,omitempty"`
+	Effort   string       `json:"effort,omitempty"`
+	Class    FailureClass `json:"class,omitempty"`
+	Summary  string       `json:"summary,omitempty"`
+	FailedAt time.Time    `json:"failed_at,omitzero"`
 }
 
 // FailureClass is the closed set of deterministic harness unavailability
