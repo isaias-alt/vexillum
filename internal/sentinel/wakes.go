@@ -28,7 +28,15 @@ func WakeReason(wakes []Wake, forumWakes []ForumWake) string {
 	if len(wakes) > 0 {
 		var lines []string
 		for _, w := range wakes {
-			lines = append(lines, fmt.Sprintf("- %s %s: %s -> %s", w.Kind, w.TaskID, w.OldStatus, w.NewStatus))
+			line := fmt.Sprintf("- %s %s: %s -> %s", w.Kind, w.TaskID, w.OldStatus, w.NewStatus)
+			if w.FailureClass != "" {
+				if w.FailureSummary != "" {
+					line += fmt.Sprintf(" (%s: %s)", w.FailureClass, singleLine(w.FailureSummary))
+				} else {
+					line += fmt.Sprintf(" (%s)", w.FailureClass)
+				}
+			}
+			lines = append(lines, line)
 		}
 		sections = append(sections, "A vexillum soldier's status changed:\n"+
 			strings.Join(lines, "\n")+

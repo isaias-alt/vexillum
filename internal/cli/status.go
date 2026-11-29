@@ -142,6 +142,13 @@ func runStatus(projectDir, vexillumHome string, jsonOutput bool, stdout, stderr 
 		if t.Status == state.StatusBlocked && t.Decision != nil {
 			fmt.Fprintf(stdout, "    -> %s\n", truncatePrompt(t.Decision.Question, 100))
 		}
+		if t.Status == state.StatusFailed && t.Failure != nil {
+			detail := string(t.Failure.Class)
+			if t.Failure.Summary != "" {
+				detail += ": " + truncatePrompt(t.Failure.Summary, 100)
+			}
+			fmt.Fprintf(stdout, "    ! %s\n", detail)
+		}
 	}
 	return 0
 }

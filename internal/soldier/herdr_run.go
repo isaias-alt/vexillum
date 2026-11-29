@@ -348,9 +348,41 @@ func RunInHerdr(vexillumHome, workspaceID string, task state.Task, c camp.Camp, 
 		task.Output = output
 	}
 
-	task.Status = corroboratedStatus(projectRoot, task, status)
-	if task.Status == state.StatusBlocked {
-		task.Decision = blockedDecision(projectRoot, client, task, agentName, status, task.Output)
+	// Check for deterministic harness unavailability (quota, billing, auth,
+	// rate limit) before corroborating status, so a quota banner marked
+	// "blocked" by herdr (OpenCode 2.2.7) or an immediate idle exit on auth
+	// error never settles as a false Blocked (nil Decision) or false Done.
+	combined := task.Output
+	var visible string
+	if MapAgentStatus(status) == state.StatusBlocked || MapAgentStatus(status) == state.StatusFailed || strings.TrimSpace(task.Output) == "" {
+		if v, verr := client.AgentReadVisible(agentName); verr == nil {
+			visible = v
+			combined = v + "\n" + combined
+		}
+	}
+	strongDone := false
+	if MapAgentStatus(status) == state.StatusDone {
+		if strong, _, serr := settle.HasCompletionSignal(projectRoot, task); serr == nil && strong {
+			strongDone = true
+		}
+	}
+	if !strongDone {
+		if failure := ClassifyHarnessFailure(task.Harness, task.Model, combined, time.Now().UTC()); failure != nil {
+			task.Status = state.StatusFailed
+			task.Failure = failure
+			task.Decision = nil
+			if strings.TrimSpace(task.Output) == "" && strings.TrimSpace(visible) != "" {
+				task.Output = visible
+				readErr = nil
+			}
+		}
+	}
+
+	if task.Failure == nil {
+		task.Status = corroboratedStatus(projectRoot, task, status)
+		if task.Status == state.StatusBlocked {
+			task.Decision = blockedDecision(projectRoot, client, task, agentName, status, task.Output)
+		}
 	}
 	saved, err = updateTask(projectRoot, task.ID, func(current *state.Task) {
 		current.PromptSubmittedAt = submittedAt
@@ -387,6 +419,7 @@ func applySettled(current *state.Task, settled state.Task, outputRead bool) {
 		current.Output = settled.Output
 	}
 	current.Status = settled.Status
+	current.Failure = settled.Failure
 	if settled.Status == state.StatusBlocked {
 		current.Decision = settled.Decision
 	}
@@ -1073,10 +1106,12 @@ func corroboratedStatus(projectRoot string, task state.Task, liveStatus string) 
 func failHerdrTask(projectRoot string, task state.Task, cause error) (state.Task, error) {
 	task.Status = state.StatusFailed
 	task.Output = cause.Error()
+	task.Failure = ExtractHarnessFailure(task.Harness, task.Model, cause, time.Now().UTC())
 	task.UpdatedAt = time.Now().UTC()
 	saved, err := updateTask(projectRoot, task.ID, func(current *state.Task) {
 		current.Status = task.Status
 		current.Output = task.Output
+		current.Failure = task.Failure
 		current.UpdatedAt = task.UpdatedAt
 	})
 	if err != nil {
@@ -1188,15 +1223,17 @@ func startAgentOnce(client herdr.Client, harness Harness, name, paneID string, e
 		return err
 	}
 
+	var recentOut, visibleOut string
+	if out, readErr := client.AgentRead(name, 20); readErr == nil {
+		recentOut = out
+	}
+	if vis, visErr := client.AgentReadVisible(name); visErr == nil {
+		visibleOut = vis
+	}
+
 	dialog := harness.TrustDialog()
 	if dialog.Marker != "" {
-		matched := false
-		if output, readErr := client.AgentRead(name, 20); readErr == nil && strings.Contains(strings.ToLower(output), dialog.Marker) {
-			matched = true
-		} else if visible, visErr := client.AgentReadVisible(name); visErr == nil && strings.Contains(strings.ToLower(visible), dialog.Marker) {
-			matched = true
-		}
-		if matched {
+		if strings.Contains(strings.ToLower(recentOut), dialog.Marker) || strings.Contains(strings.ToLower(visibleOut), dialog.Marker) {
 			if err := client.AgentSendKeys(name, dialog.Keys...); err != nil {
 				return fmt.Errorf("dismissing workspace trust dialog: %w", err)
 			}
@@ -1205,6 +1242,12 @@ func startAgentOnce(client herdr.Client, harness Harness, name, paneID string, e
 			}
 			return fmt.Errorf("soldier agent did not become ready after dismissing the workspace trust dialog")
 		}
+	}
+
+	// Fail fast on interactive login, eligibility, or missing-provider walls
+	// instead of polling through the full notReadyPollWindow.
+	if wall := ClassifyStartupWall(harness.HerdrAgentKind(), "", visibleOut+"\n"+recentOut, time.Now().UTC()); wall != nil {
+		return &HarnessFailureError{Failure: wall, Cause: err}
 	}
 
 	// Not a dialog vexillum knows how to answer. herdr gave up waiting, which

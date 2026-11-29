@@ -271,6 +271,37 @@ type Task struct {
 	// an older task file decodes to "", which already means "no push
 	// recorded, never force".
 	LastPushedSHA string `json:"last_pushed_sha,omitempty"`
+
+	// Failure records a deterministic harness unavailability classification
+	// when a task failed because its harness could not run (quota exhausted,
+	// unpaid subscription, auth failure, rate limit, startup wall, outage).
+	// Nil for tasks that succeeded, blocked on a real decision, or failed
+	// for an unclassified reason. Purely additive, no SchemaVersion bump needed.
+	Failure *TaskFailure `json:"failure,omitempty"`
+}
+
+// FailureClass is the closed set of deterministic harness unavailability
+// causes vexillum classifies from structured errors or terminal banners.
+type FailureClass string
+
+const (
+	FailureQuotaExhausted     FailureClass = "quota_exhausted"
+	FailureRateLimited        FailureClass = "rate_limited"
+	FailureUnpaidSubscription FailureClass = "unpaid_subscription"
+	FailureAuthFailed         FailureClass = "auth_failed"
+	FailureStartupFailed      FailureClass = "startup_failed"
+	FailureProviderOutage     FailureClass = "provider_outage"
+)
+
+// TaskFailure describes a classified harness failure recorded on a task.
+type TaskFailure struct {
+	Class      FailureClass `json:"class"`
+	Summary    string       `json:"summary,omitempty"`
+	Harness    string       `json:"harness,omitempty"`
+	Model      string       `json:"model,omitempty"`
+	Retryable  bool         `json:"retryable,omitempty"`
+	ResetAt    time.Time    `json:"reset_at,omitzero"`
+	DetectedAt time.Time    `json:"detected_at,omitzero"`
 }
 
 // Decision is the actual question a soldier asked when its task went

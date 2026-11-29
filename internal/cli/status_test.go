@@ -219,6 +219,28 @@ func TestStatus_PlainText_ShowsBlockedQuestion(t *testing.T) {
 	}
 }
 
+func TestStatus_PlainText_ShowsClassifiedFailure(t *testing.T) {
+	projectDir, vexillumHome, projectRoot := statusProject(t)
+
+	saveTask(t, projectRoot, func(task *state.Task) {
+		task.Status = state.StatusFailed
+		task.Failure = &state.TaskFailure{
+			Class:   state.FailureQuotaExhausted,
+			Summary: "You've used today's free messages.",
+		}
+	})
+
+	var out, errOut bytes.Buffer
+	code := runStatus(projectDir, vexillumHome, false, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("expected exit 0, got %d\nstderr: %s", code, errOut.String())
+	}
+	got := out.String()
+	if !bytes.Contains([]byte(got), []byte("quota_exhausted")) || !bytes.Contains([]byte(got), []byte("free messages")) {
+		t.Errorf("expected classified failure line in plain-text output, got:\n%s", got)
+	}
+}
+
 // A task file vx cannot read (corrupt, or another schema version) is
 // skipped with a warning on stderr: it must not hide the healthy tasks
 // next to it, and it is never dropped without a word.

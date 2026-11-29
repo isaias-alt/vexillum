@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -73,6 +74,12 @@ type Wake struct {
 	// sits in its own task's project. It is where the wake is judged for being
 	// still news, since the task and its camp are there.
 	Origin string `json:"origin,omitempty"`
+
+	// FailureClass and FailureSummary carry the deterministic harness
+	// unavailability reason when NewStatus is StatusFailed and a known failure
+	// pattern matched.
+	FailureClass   state.FailureClass `json:"failure_class,omitempty"`
+	FailureSummary string             `json:"failure_summary,omitempty"`
 }
 
 func wakesDir(projectRoot string) string {
@@ -416,6 +423,7 @@ func reopenActiveTasks(projectRoot string, tasks []state.Task, client herdr.Clie
 			current.UpdatedAt = time.Now().UTC()
 			current.IdleUnconfirmedSince = time.Time{}
 			current.AgentNotFoundSince = time.Time{}
+			current.Failure = nil
 			return true, nil
 		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -470,6 +478,18 @@ func settleTransition(projectRoot string, task state.Task, newStatus state.Statu
 	task.PauseSeenAt = time.Time{}
 	if output, err := client.AgentRead(task.HerdrAgentName, tickReadLines); err == nil {
 		task.Output = output
+	}
+	if newStatus == state.StatusBlocked || newStatus == state.StatusFailed {
+		visible, _ := client.AgentReadVisible(task.HerdrAgentName)
+		if failure := soldier.ClassifyHarnessFailure(task.Harness, task.Model, visible+"\n"+task.Output, time.Now().UTC()); failure != nil {
+			newStatus = state.StatusFailed
+			task.Status = state.StatusFailed
+			task.Failure = failure
+			task.Decision = nil
+			if strings.TrimSpace(task.Output) == "" && strings.TrimSpace(visible) != "" {
+				task.Output = visible
+			}
+		}
 	}
 	if newStatus == state.StatusBlocked {
 		// Reaching here means live == "blocked" (the only raw status
@@ -598,6 +618,36 @@ func settleIdleTask(projectRoot string, task state.Task, client herdr.Client) (b
 			}
 		}
 		return false, nil
+	}
+
+	// Before treating an unexplained idle turn as unconfirmed, check whether
+	// the harness terminated on a deterministic quota, billing, auth, or rate
+	// limit failure.
+	visible, _ := client.AgentReadVisible(task.HerdrAgentName)
+	if failure := soldier.ClassifyHarnessFailure(task.Harness, task.Model, visible+"\n"+output, time.Now().UTC()); failure != nil {
+		old := task.Status
+		task.Status = state.StatusFailed
+		task.Failure = failure
+		task.Decision = nil
+		task.IdleUnconfirmedSince = time.Time{}
+		task.PauseSeenAt = time.Time{}
+		task.UpdatedAt = time.Now().UTC()
+		if strings.TrimSpace(output) != "" {
+			task.Output = output
+		} else if strings.TrimSpace(visible) != "" {
+			task.Output = visible
+		}
+		saved, err := saveIfRunning(projectRoot, task)
+		if err != nil {
+			return false, fmt.Errorf("persisting failed task %s: %w", task.ID, err)
+		}
+		if !saved {
+			return false, nil
+		}
+		if err := recordWake(projectRoot, task, old, state.StatusFailed, ""); err != nil {
+			return false, fmt.Errorf("recording wake for failed task %s: %w", task.ID, err)
+		}
+		return true, nil
 	}
 
 	return handleIdleUnconfirmed(projectRoot, task, client, output, readErr)
@@ -995,6 +1045,10 @@ func recordWake(projectRoot string, task state.Task, old, newStatus state.Status
 		NewStatus:  newStatus,
 		DetectedAt: time.Now().UTC(),
 		ReportPath: reportPath,
+	}
+	if task.Failure != nil {
+		w.FailureClass = task.Failure.Class
+		w.FailureSummary = task.Failure.Summary
 	}
 	if queue != projectRoot {
 		w.Origin = projectRoot

@@ -216,6 +216,7 @@ func updateRedispatchReset(projectRoot, taskID string, major int, version string
 		task.Output = ""
 		task.ExitCode = nil
 		task.Decision = nil
+		task.Failure = nil
 		// Clearing this is not cosmetic: a stale mark left over from the
 		// previous life of this task would let sentinel.Tick's
 		// notFoundConfirmWindow (already elapsed, since it's what got this
