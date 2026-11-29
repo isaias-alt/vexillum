@@ -35,6 +35,12 @@ func TestLaunch_ClaudeAndPiAreUnchanged(t *testing.T) {
 		{"opencode V1", func() (soldier.LaunchSpec, error) {
 			return soldier.OpenCodeHarness{Major: 1}.Launch(ocTask(t, 1, "opencode/glm-5.3-flash-free", "medium"))
 		}, soldier.LaunchSpec{Args: []string{"--model", "opencode/glm-5.3-flash-free"}, Env: map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"}}},
+		{"agy model and effort", func() (soldier.LaunchSpec, error) {
+			return soldier.AgyHarness{}.Launch(agyTask(t, "gemini-4-neon-high", "high"))
+		}, soldier.LaunchSpec{Args: []string{"--model", "gemini-4-neon-high", "--effort", "high"}}},
+		{"agy defaults", func() (soldier.LaunchSpec, error) {
+			return soldier.AgyHarness{}.Launch(agyTask(t, "", ""))
+		}, soldier.LaunchSpec{}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -82,7 +88,7 @@ func TestReporterEnv(t *testing.T) {
 		}
 	}
 
-	for _, h := range []soldier.Harness{soldier.ClaudeHarness{}, soldier.PiHarness{}} {
+	for _, h := range []soldier.Harness{soldier.ClaudeHarness{}, soldier.PiHarness{}, soldier.AgyHarness{}} {
 		if _, ok := h.(soldier.StatusReporterHarness); ok {
 			t.Errorf("%T is a StatusReporterHarness: it reports its own status", h)
 		}

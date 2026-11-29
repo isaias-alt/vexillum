@@ -535,7 +535,9 @@ func TestHarness_InvalidValues(t *testing.T) {
 		content string
 		want    []string
 	}{
-		{"unknown harness", `{"profiles": {"mission-big": {"harness": "gemini"}}}`, []string{`profiles["mission-big"].harness`, `unknown harness "gemini"`, "supported: claude, opencode, pi"}},
+		{"unknown harness", `{"profiles": {"mission-big": {"harness": "gemini"}}}`, []string{`profiles["mission-big"].harness`, `unknown harness "gemini"`, "supported: agy, claude, opencode, pi"}},
+		{"agy model must not have spaces", `{"profiles": {"mission-big": {"harness": "agy", "model": "Gemini 4 Neon", "effort": "high"}}}`, []string{`profiles["mission-big"].model`, `"Gemini 4 Neon"`}},
+		{"agy effort must be valid", `{"profiles": {"mission-big": {"harness": "agy", "model": "gemini-4-neon-high", "effort": "minimal"}}}`, []string{`profiles["mission-big"].effort`, `"minimal"`}},
 		{"empty harness", `{"profiles": {"mission-big": {"harness": ""}}}`, []string{`profiles["mission-big"].harness: must not be empty`}},
 		{"case matters", `{"profiles": {"mission-big": {"harness": "Claude"}}}`, []string{`unknown harness "Claude"`}},
 		{"default has no harness", `{"default": {"harness": "claude"}}`, []string{"invalid JSON", "harness"}},

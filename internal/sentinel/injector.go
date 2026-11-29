@@ -116,7 +116,10 @@ func (i *OpenCodeInjector) Sweep() int {
 	return woke
 }
 
-const harnessOpenCode = "opencode"
+const (
+	harnessOpenCode = "opencode"
+	harnessAgy      = "agy"
+)
 
 func (i *OpenCodeInjector) sweepProject(root string) int {
 	if !hasPendingWakes(root) {
@@ -128,7 +131,9 @@ func (i *OpenCodeInjector) sweepProject(root string) int {
 		i.problem(root, "cannot read the commander registry", err)
 		return 0
 	}
-	if _, ok := entries[harnessOpenCode]; !ok {
+	_, hasOpenCode := entries[harnessOpenCode]
+	_, hasAgy := entries[harnessAgy]
+	if !hasOpenCode && !hasAgy {
 		return 0
 	}
 	// An await is alive: some commander of the project has a Stop hook that
@@ -137,17 +142,34 @@ func (i *OpenCodeInjector) sweepProject(root string) int {
 		return 0
 	}
 
-	pane, found, err := i.commanderPane(root)
-	if !found {
-		// No live OpenCode commander: the wake waits for whoever listens next.
-		// herdr failing is worth saying, a pane that is gone is not.
-		if err != nil {
-			i.problem(root, "cannot find the commander", err)
-		} else {
-			delete(i.failing, root)
+	live, err := commanderreg.Resolve(root, i.VexillumHome, i.Herdr)
+	var ocPane, agyPane string
+	for _, c := range live {
+		switch c.Harness {
+		case harnessOpenCode:
+			ocPane = c.PaneID
+		case harnessAgy:
+			agyPane = c.PaneID
 		}
-		return 0
 	}
+
+	if ocPane != "" {
+		return i.sweepOpenCode(root, ocPane)
+	}
+	if agyPane != "" {
+		return i.sweepAgy(root, agyPane)
+	}
+	// No live external-push commander: the wake waits for whoever listens next.
+	// herdr failing is worth saying, a pane that is gone is not.
+	if err != nil {
+		i.problem(root, "cannot find the commander", err)
+	} else {
+		delete(i.failing, root)
+	}
+	return 0
+}
+
+func (i *OpenCodeInjector) sweepOpenCode(root, pane string) int {
 	info, err := i.Herdr.AgentGet(pane)
 	if err != nil {
 		i.problem(root, "cannot read the commander's pane "+pane, err)
@@ -193,15 +215,43 @@ func (i *OpenCodeInjector) sweepProject(root string) int {
 	return 1
 }
 
-// commanderPane is the pane of the project's live OpenCode commander.
-func (i *OpenCodeInjector) commanderPane(root string) (pane string, found bool, err error) {
-	live, err := commanderreg.Resolve(root, i.VexillumHome, i.Herdr)
-	for _, c := range live {
-		if c.Harness == harnessOpenCode {
-			return c.PaneID, true, err
-		}
+// sweepAgy pushes pending wakes to a live agy commander via herdr agent prompt
+// only when the pane is idle or done. agy's Stop hook is synchronous and cannot
+// detach like Claude's asyncRewake, so the sentinel delivers wakes from outside
+// when the commander is not mid-turn.
+func (i *OpenCodeInjector) sweepAgy(root, pane string) int {
+	info, err := i.Herdr.AgentGet(pane)
+	if err != nil {
+		i.problem(root, "cannot read the agy commander's pane "+pane, err)
+		return 0
 	}
-	return "", false, err
+	if info.Status != "idle" && info.Status != "done" {
+		return 0
+	}
+
+	claim, err := Claim(root)
+	if claim.Len() == 0 {
+		if err != nil {
+			i.problem(root, "cannot read the wakes", err)
+		}
+		delete(i.failing, root)
+		return 0
+	}
+
+	text := claim.Reason()
+	if err := i.promptViaHerdr(pane, text); err != nil {
+		if rerr := claim.Release(); rerr != nil {
+			fmt.Fprintf(i.Log, "sentinel: warning: could not put back a wake for the agy commander of %s: %v\n", filepath.Base(root), rerr)
+		}
+		i.problem(root, "cannot deliver the wake to the agy commander through herdr agent prompt, it stays queued", err)
+		return 0
+	}
+	if cerr := claim.Commit(); cerr != nil {
+		fmt.Fprintf(i.Log, "sentinel: warning: delivered a wake to the agy commander of %s but could not consume it: %v\n", filepath.Base(root), cerr)
+	}
+	delete(i.failing, root)
+	fmt.Fprintf(i.Log, "sentinel: woke the agy commander of %s (pane %s) through herdr agent prompt\n", filepath.Base(root), pane)
+	return 1
 }
 
 func (i *OpenCodeInjector) promptViaHerdr(pane, text string) error {

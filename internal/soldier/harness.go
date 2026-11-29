@@ -156,6 +156,7 @@ const (
 	HarnessClaude   = "claude"
 	HarnessPi       = "pi"
 	HarnessOpenCode = "opencode"
+	HarnessAgy      = "agy"
 )
 
 // harnesses is the registry HarnessFor reads: the implemented harnesses,
@@ -164,6 +165,7 @@ var harnesses = map[string]Harness{
 	HarnessClaude:   ClaudeHarness{},
 	HarnessPi:       PiHarness{},
 	HarnessOpenCode: OpenCodeHarness{},
+	HarnessAgy:      AgyHarness{},
 }
 
 // reservedHarnesses are names vexillum has set aside for harnesses with no

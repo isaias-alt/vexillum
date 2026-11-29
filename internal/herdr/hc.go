@@ -448,10 +448,13 @@ func (t hcTerminal) statusWord() string {
 // harnessKinds maps what a terminal says it runs (the OSC app name, or a
 // program's name) to the harness name vexillum uses.
 var harnessKinds = map[string]string{
-	"claude":      "claude",
-	"claude-code": "claude",
-	"pi":          "pi",
-	"opencode":    "opencode",
+	"claude":          "claude",
+	"claude-code":     "claude",
+	"pi":              "pi",
+	"opencode":        "opencode",
+	"agy":             "agy",
+	"antigravity":     "agy",
+	"antigravity-cli": "agy",
 }
 
 // kind is the harness the terminal runs, or "" when none is running or it is

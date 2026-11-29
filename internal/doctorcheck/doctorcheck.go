@@ -33,6 +33,7 @@ type Result struct {
 // installHints says how to get the tools doctor checks for, shown on their
 // [missing] line.
 var installHints = map[string]string{
+	"agy":      "install it with 'brew install --cask antigravity-cli' or from https://antigravity.google",
 	"claude":   "install it from https://claude.com/claude-code",
 	"herdr":    "install it with 'brew install herdr' or from https://herdr.dev",
 	"opencode": "install it with 'brew install opencode' or from https://opencode.ai",

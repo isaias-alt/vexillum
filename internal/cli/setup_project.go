@@ -114,6 +114,13 @@ func (p *projectPlan) hasOpenCodeCommander() bool {
 	return slices.Contains(p.commanders, soldier.HarnessOpenCode)
 }
 
+// hasAgyCommander reports whether Antigravity CLI (agy) is one of the commander
+// harnesses. agy reads AGENTS.md natively and is woken externally by the
+// sentinel when idle.
+func (p *projectPlan) hasAgyCommander() bool {
+	return slices.Contains(p.commanders, soldier.HarnessAgy)
+}
+
 // commanderChanged reports whether --commander asks for something other than
 // what config.json records.
 func (p *projectPlan) commanderChanged() bool {
@@ -175,8 +182,8 @@ func inspectProject(kind setupKind, opts setupOptions, projectDir string) (*proj
 	if file, p.chooseSlot, err = install.LocateSlotFile(projectDir); err != nil {
 		return nil, err
 	}
-	if p.chooseSlot && !file.Exists && p.hasOpenCodeCommander() {
-		// Neither file exists: an OpenCode commander reads AGENTS.md first, so
+	if p.chooseSlot && !file.Exists && (p.hasOpenCodeCommander() || p.hasAgyCommander()) {
+		// Neither file exists: OpenCode and agy read AGENTS.md natively, so
 		// that is where the block goes, with no question. (An existing
 		// CLAUDE.md of the user's keeps the block, since OpenCode falls back to
 		// it and creating an AGENTS.md would hide the user's own rules in it.)
@@ -483,12 +490,16 @@ func (p *projectPlan) reportPiWake(e *setupEnv) {
 // cannot see it: in CLAUDE.md while an AGENTS.md exists, which OpenCode reads
 // instead. Nothing is moved: the fix is the user's to make in their own files.
 func (p *projectPlan) reportShadow(e *setupEnv) {
-	if !p.hasOpenCodeCommander() || p.slotFile.Name != install.ClaudeFile || !exists(filepath.Join(p.dir, install.AgentsFile)) {
-		return
+	if p.hasOpenCodeCommander() && p.slotFile.Name == install.ClaudeFile && exists(filepath.Join(p.dir, install.AgentsFile)) {
+		e.warn("the vexillum block is in %s, but %s exists and OpenCode reads that one and ignores %s, so the OpenCode commander will not see the block. "+
+			"Delete the block from %s and run '%s init' again to put it in %s.",
+			install.ClaudeFile, install.AgentsFile, install.ClaudeFile, install.ClaudeFile, cmdname.Name, install.AgentsFile)
 	}
-	e.warn("the vexillum block is in %s, but %s exists and OpenCode reads that one and ignores %s, so the OpenCode commander will not see the block. "+
-		"Delete the block from %s and run '%s init' again to put it in %s.",
-		install.ClaudeFile, install.AgentsFile, install.ClaudeFile, install.ClaudeFile, cmdname.Name, install.AgentsFile)
+	if p.hasAgyCommander() && p.slotFile.Name == install.ClaudeFile {
+		e.warn("the vexillum block is in %s, but agy reads %s, so the agy commander will not see the block. "+
+			"Delete the block from %s and run '%s init' again to put it in %s.",
+			install.ClaudeFile, install.AgentsFile, install.ClaudeFile, cmdname.Name, install.AgentsFile)
+	}
 }
 
 // reportSkills prints the skills that are left alone and why.

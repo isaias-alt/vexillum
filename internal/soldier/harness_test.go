@@ -119,7 +119,7 @@ func TestHarnessFor_ReservedNamesAreNotImplemented(t *testing.T) {
 	if err == nil {
 		t.Fatalf("HarnessFor(codex) = %T, want an error", h)
 	}
-	for _, want := range []string{"codex", "not implemented yet", "supported: claude, opencode, pi"} {
+	for _, want := range []string{"codex", "not implemented yet", "supported: agy, claude, opencode, pi"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("HarnessFor(codex) error %q does not mention %q", err, want)
 		}
@@ -137,7 +137,7 @@ func TestHarnessFor_UnknownName(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error for an unknown harness")
 	}
-	for _, want := range []string{`unknown harness "gemini"`, "supported: claude, opencode, pi"} {
+	for _, want := range []string{`unknown harness "gemini"`, "supported: agy, claude, opencode, pi"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -145,7 +145,7 @@ func TestHarnessFor_UnknownName(t *testing.T) {
 }
 
 func TestKnownHarness(t *testing.T) {
-	for _, name := range []string{"", "claude", "pi", "opencode"} {
+	for _, name := range []string{"", "agy", "claude", "pi", "opencode"} {
 		if !soldier.KnownHarness(name) {
 			t.Errorf("KnownHarness(%q) = false, want true", name)
 		}

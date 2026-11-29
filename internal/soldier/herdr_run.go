@@ -1190,8 +1190,13 @@ func startAgentOnce(client herdr.Client, harness Harness, name, paneID string, e
 
 	dialog := harness.TrustDialog()
 	if dialog.Marker != "" {
-		output, readErr := client.AgentRead(name, 20)
-		if readErr == nil && strings.Contains(strings.ToLower(output), dialog.Marker) {
+		matched := false
+		if output, readErr := client.AgentRead(name, 20); readErr == nil && strings.Contains(strings.ToLower(output), dialog.Marker) {
+			matched = true
+		} else if visible, visErr := client.AgentReadVisible(name); visErr == nil && strings.Contains(strings.ToLower(visible), dialog.Marker) {
+			matched = true
+		}
+		if matched {
 			if err := client.AgentSendKeys(name, dialog.Keys...); err != nil {
 				return fmt.Errorf("dismissing workspace trust dialog: %w", err)
 			}

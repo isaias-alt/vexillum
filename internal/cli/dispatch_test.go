@@ -290,7 +290,7 @@ func TestRunDispatch_RefusesAHarnessWithNoImplementation(t *testing.T) {
 			if code == 0 {
 				t.Fatal("expected a non-zero exit for a harness with no implementation")
 			}
-			if !strings.Contains(out.String(), harness) || !strings.Contains(out.String(), "supported: claude") {
+			if !strings.Contains(out.String(), harness) || !strings.Contains(out.String(), "supported: agy, claude") {
 				t.Errorf("expected the error to name the harness and the supported ones, got: %s", out.String())
 			}
 			projectRoot, err := vxproject.Root(home, project)

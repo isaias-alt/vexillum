@@ -504,3 +504,46 @@ func TestWakeReason_Text(t *testing.T) {
 		t.Errorf("WakeReason =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestInjector_WakesIdleAgyCommanderViaHerdrAndSkipsWhenBusy(t *testing.T) {
+	home := t.TempDir()
+	proj := projectRoot(home, "proj-agy")
+	dir := t.TempDir()
+	clock := time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
+	h := &fakeInjHerdr{agents: []herdr.AgentInfo{
+		{Kind: "agy", PaneID: "w2:p1", Cwd: dir, Status: "working", Session: "conv-123"},
+	}}
+	if _, err := commanderreg.Register(proj, dir, "w2:p1", h, clock); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	inj := sentinel.NewOpenCodeInjector(home, h, &fakeAPI{}, &log)
+	inj.Now = func() time.Time { return clock }
+	t.Cleanup(sentinel.SetInspectProcess(func(int) (int, string, error) { return 0, "", sentinel.ErrProcessGone }))
+
+	task := newRunningTask(t, proj, "vx-agy-worker")
+	if _, err := sentinel.Tick(home, &fakeHerdr{statuses: map[string]string{"vx-agy-worker": "done"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// While working, the sentinel must not type into the agy pane.
+	if got := inj.Sweep(); got != 0 || len(h.prompts) != 0 {
+		t.Fatalf("woke busy agy commander: woke %d, prompts %q", got, h.prompts)
+	}
+
+	// Once idle, the wake is delivered via herdr agent prompt and consumed.
+	h.set(func(a *herdr.AgentInfo) { a.Status = "idle" })
+	if got := inj.Sweep(); got != 1 {
+		t.Fatalf("Sweep woke %d, want 1 (log: %s)", got, log.String())
+	}
+	if len(h.prompts) != 1 || !strings.Contains(h.prompts[0], task.ID) {
+		t.Errorf("herdr prompts = %q, want wake for task %s", h.prompts, task.ID)
+	}
+	if !strings.Contains(log.String(), "woke the agy commander") {
+		t.Errorf("log = %q, want agy commander wake log", log.String())
+	}
+	// Consumed: second sweep wakes nothing.
+	if got := inj.Sweep(); got != 0 || len(h.prompts) != 1 {
+		t.Errorf("second sweep woke %d, prompts %q", got, h.prompts)
+	}
+}

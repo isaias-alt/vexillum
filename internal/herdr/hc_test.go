@@ -596,6 +596,8 @@ func TestHCTerminalKind(t *testing.T) {
 		{"a stale status after the agent exited", hcTerminal{Argv: shell, PID: 1, Foreground: &hcForeground{PID: 1, Name: "zsh"}, Status: &hcStatus{App: "claude-code", State: "done"}}, ""},
 		{"vim", hcTerminal{Argv: shell, PID: 1, Foreground: &hcForeground{PID: 2, Name: "vim", Argv: []string{"vim"}}}, ""},
 		{"opencode started as the terminal's program", hcTerminal{Argv: []string{"opencode"}, PID: 1}, "opencode"},
+		{"agy after its first report", hcTerminal{Argv: shell, PID: 1, Foreground: &hcForeground{PID: 2, Name: "agy", Argv: []string{"/opt/homebrew/bin/agy"}}, Status: &hcStatus{App: "antigravity-cli", State: "idle"}}, "agy"},
+		{"agy before it reports", hcTerminal{Argv: shell, PID: 1, Foreground: &hcForeground{PID: 2, Name: "agy", Argv: []string{"/opt/homebrew/bin/agy"}}}, "agy"},
 	} {
 		if got := c.t.kind(); got != c.want {
 			t.Errorf("%s: kind = %q, want %q", c.name, got, c.want)
