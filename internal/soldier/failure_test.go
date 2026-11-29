@@ -188,6 +188,12 @@ func TestClassifyHarnessFailure(t *testing.T) {
 			wantClass: "",
 		},
 		{
+			name:      "agy AGY_ERROR 403 permission denied with colon ANSI",
+			harness:   soldier.HarnessAgy,
+			text:      "\x1b[38:2:255:0:0mAGY_ERROR: {\"short_error\":\"PERMISSION_DENIED\",\"status\":\"PERMISSION_DENIED\",\"error_code\":403,\"retryable\":false}\x1b[0m",
+			wantClass: state.FailureAuthFailed,
+		},
+		{
 			name:      "normal prose mentioning quota must NOT false positive",
 			harness:   soldier.HarnessClaude,
 			text:      "I implemented the quota tracking module and added unit tests for rate limiting.",
@@ -250,5 +256,55 @@ func TestClassifyStartupWall(t *testing.T) {
 				t.Fatalf("got %+v, want class %q", got, c.wantClass)
 			}
 		})
+	}
+}
+
+func TestClassifyTaskFailure_IgnoresPromptEchoAndOldScrollback(t *testing.T) {
+	now := time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
+	task := newTask(t)
+	task.Harness = soldier.HarnessOpenCode
+	task.Prompt = "Investigate exact error strings: Invalid API key, rate limit exceeded, Payment Required, and service unavailable."
+
+	// Echoed prompt lines in viewport + old log lines far above the tail must
+	// never poison classification when the final turn is benign.
+	visible := "Investigate exact error strings: Invalid API key, rate limit exceeded, Payment Required, and service unavailable.\nWorking on report..."
+	scrollback := task.Prompt + "\n" +
+		"Only use this for something you truly cannot proceed without; do not use it for an ordinary status update.\n" +
+		"API Error: 503 service unavailable (old transient error)\n" +
+		"line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\n" +
+		"line 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\n" +
+		"line 21\nline 22\nline 23\nline 24\nline 25\nAll tests passed cleanly.\n"
+
+	if got := soldier.ClassifyTaskFailure(task, visible, scrollback, now); got != nil {
+		t.Fatalf("expected nil for echoed prompt and old scrollback, got %+v", got)
+	}
+}
+
+func TestClassifyHarnessFailure_ResetClockRespectsLocalTimezone(t *testing.T) {
+	art := time.FixedZone("ART", -3*3600)
+	nowLocal := time.Date(2026, 11, 29, 19, 30, 0, 0, art) // 22:30 UTC
+
+	got := soldier.ClassifyHarnessFailure(
+		soldier.HarnessClaude,
+		"sonnet",
+		"You've hit your 5-hour limit · resets at 8:00 PM",
+		nowLocal,
+	)
+	if got == nil {
+		t.Fatal("expected failure")
+	}
+	wantUTC := time.Date(2026, 11, 29, 23, 0, 0, 0, time.UTC) // 20:00 ART = 30m later
+	if !got.ResetAt.Equal(wantUTC) {
+		t.Fatalf("ResetAt = %v, want %v (30m from 19:30 ART, not +24h)", got.ResetAt, wantUTC)
+	}
+
+	gotExplicitUTC := soldier.ClassifyHarnessFailure(
+		soldier.HarnessClaude,
+		"sonnet",
+		"You've hit your 5-hour limit · resets at 11:00 PM UTC",
+		nowLocal,
+	)
+	if gotExplicitUTC == nil || !gotExplicitUTC.ResetAt.Equal(wantUTC) {
+		t.Fatalf("explicit UTC ResetAt = %+v, want %v", gotExplicitUTC, wantUTC)
 	}
 }

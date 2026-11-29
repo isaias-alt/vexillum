@@ -32,7 +32,7 @@ var commandsES = map[string]commandES{
 
 Uso:
   vx init [--yes] [--lang en|es] [--skills | --no-skills]
-         [--commander claude|pi|opencode]...
+         [--commander claude|pi|opencode|agy]...
 
 init le da al agente del proyecto las reglas del commander y las herramientas
 para usar bien vexillum. Antes de escribir nada lista los archivos tuyos que va
@@ -69,12 +69,14 @@ bajo .vexillum/ (config.json, models.json, .gitignore); un models.json
 existente nunca se sobrescribe. Volver a correr init no cambia nada de lo que
 ya está en su lugar.
 
-El commander puede correr en Claude Code, Pi u OpenCode, y un proyecto puede
-tener varios (--commander, repetible, claude por defecto). Se registran en
-.vexillum/config.json, que es lo que doctor lee para saber qué binario necesita
-el proyecto. El import en CLAUDE.md y el hook Stop del sentinel de arriba son de
-Claude Code, así que init los escribe solo cuando claude es uno de los
-commanders.
+El commander puede correr en Claude Code, Pi, OpenCode o Antigravity (agy), y
+un proyecto puede tener varios (--commander, repetible, claude por defecto). Se
+registran en .vexillum/config.json, que es lo que doctor lee para saber qué
+binario necesita el proyecto. El import en CLAUDE.md y el hook Stop del
+sentinel de arriba son de Claude Code, así que init los escribe solo cuando
+claude es uno de los commanders. Igual que OpenCode, un commander agy lee
+AGENTS.md de forma nativa y el sentinel lo despierta desde afuera (vía herdr
+agent prompt cuando está idle).
 
 Un commander pi se despierta con una extensión en lugar de un hook Stop. Para
 él init escribe .pi/extensions/vexillum-wake.ts (incluida en el binario: corre
@@ -96,8 +98,8 @@ Flags:
   --lang en|es    Idioma del bloque, en lugar de detectarlo.
   --skills        Instala las skills sin preguntar.
   --no-skills     No instala las skills, sin preguntar.
-  --commander H   Un harness en el que corre el commander: claude, pi u
-                  opencode. Repetilo para varios. Sin él, init conserva lo que
+  --commander H   Un harness en el que corre el commander: claude, pi, opencode
+                  o agy. Repetilo para varios. Sin él, init conserva lo que
                   registra .vexillum/config.json (claude en un proyecto nuevo).
 `,
 	},
@@ -217,6 +219,14 @@ hay un binario opencode en el PATH: el binario, su versión (1.x desde 1.18.29, 
 herdr para opencode está instalada y al día ('herdr integration install
 opencode').
 
+Lo mismo vale para Antigravity (agy), cuando un perfil selecciona el harness
+agy, hay un binario agy en el PATH, o agy es un commander configurado: el
+binario, su versión (1.x), si la integración de herdr para antigravity-cli está
+instalada ('herdr integration install antigravity-cli'), y una advertencia no
+bloqueante cuando parece activo OAuth de consumidor en lugar de GEMINI_API_KEY o
+GCP ADC. Para un commander agy, doctor también revisa su registro en
+commanders.json y que el bloque de vexillum viva en AGENTS.md.
+
 Para un commander pi doctor revisa, en lugar del hook Stop, que
 .pi/extensions/vexillum-wake.ts esté y sea igual a la copia que lleva este
 binario (current, stale o editada a mano), que .pi/settings.json liste
@@ -299,10 +309,17 @@ vexillum.
 
 Un perfil también puede nombrar, en models.json, el harness (el CLI de agente)
 en el que corre su soldier: "claude" (el valor por defecto cuando no nombra
-ninguno), "pi" u "opencode". El harness queda registrado en la tarea y 'vx
-redispatch' lo conserva. A un soldier de pi se le responde con texto libre
-cuando se bloquea (no tiene un selector donde pulsar una tecla), y necesita el
-CLI pi en el PATH.
+ninguno), "pi", "opencode" o "agy" (Google Antigravity CLI). El harness queda
+registrado en la tarea y 'vx redispatch' lo conserva. A un soldier de pi o agy
+se le responde con texto libre cuando se bloquea (ninguno usa el selector de
+preguntas de Claude Code), y necesita su CLI en el PATH.
+
+En un perfil que selecciona el harness agy, --model es un slug de modelo de
+Antigravity como gemini-4-neon-high o claude-sonnet-5-5-medium ('agy models'
+lista los que tu cuenta puede correr), y --effort es low, medium, high, xhigh o
+max. Los soldiers interactivos corren con --dangerously-skip-permissions dentro
+de un pane de herdr (o terminal de la app de Herdr), y el diálogo inicial de
+confianza del camp se acepta automáticamente.
 
 En un perfil que selecciona el harness opencode, --model es un provider/model con
 un #variant opcional, como opencode/glm-5.3-flash-free o
@@ -337,7 +354,7 @@ contra un prompt, un repositorio o una máquina donde leer estado sensible del
 host sería un problema. Requiere HERDR_WORKSPACE_ID (corré esto desde un pane
 administrado por herdr) o, con el backend hc, HC_TERMINAL_ID (corré esto desde
 una terminal de la app de Herdr), y que herdr (no hace falta con el backend hc)
-y el CLI del harness (claude, pi u opencode) estén en el PATH; si falta alguno lo dice y termina antes de crear nada ('vx doctor'
+y el CLI del harness (claude, pi, opencode o agy) estén en el PATH; si falta alguno lo dice y termina antes de crear nada ('vx doctor'
 revisa tu configuración).
 
 La tarea registra al commander que la despachó: el proyecto que drena el await
@@ -379,8 +396,9 @@ modelos que no es JSON válido, que nombra un modelo o un effort que su harness
 no acepta (claude: haiku, sonnet, opus, fable o un id completo como claude-sonnet-5-5, y low a max; pi: un modelo
 provider/id como anthropic/claude-sonnet-5 y un nivel de thinking off a max;
 opencode: un provider/model con un #variant opcional, y cualquier etiqueta
-simple como effort), o que nombra un harness desconocido, es un error que nombra el archivo y el
-campo.
+simple como effort; agy: un slug de modelo como gemini-4-neon-high y low a
+max), o que nombra un harness desconocido, es un error que nombra el archivo y
+el campo.
 `,
 	},
 
@@ -411,25 +429,29 @@ preparado con 'vx init'.
 	},
 
 	"redispatch": {
-		Summary: "Volver a despachar una tarea interrumpida desde su prompt original",
-		Usage: `Volver a despachar una tarea interrumpida desde su prompt original.
+		Summary: "Volver a despachar una tarea interrumpida o fallida desde su prompt original",
+		Usage: `Volver a despachar una tarea interrumpida o fallida desde su prompt original.
 
 Uso:
-  vx redispatch <task-id>
+  vx redispatch <task-id> [--profile <name>]
 
-Solo se puede volver a despachar una tarea con status "interrupted". Esto es un
-re-dispatch, no una reanudación: el camp sucio de la tarea (el árbol de trabajo
-y los commits que nunca aterrizó) se descarta, se crea un camp nuevo y la
-mission se relanza desde su prompt original como si se acabara de despachar:
-no se recupera nada del trabajo parcial ni de la sesión de agente del soldier
-muerto. La tarea se relanza en el harness con el que se despachó, y para opencode
-en la generación (1.x o 2.x) registrada al despachar: si ahora hay otra
-instalada, se rechaza con un mensaje que lo dice, antes de descartar nada.
-Requiere HERDR_WORKSPACE_ID (corré esto desde un pane administrado por herdr) o,
-con el backend hc, HC_TERMINAL_ID (corré esto desde una terminal de la app de
-Herdr), y que herdr (no hace falta con el backend hc) y el CLI de ese harness
-(claude, pi u opencode) estén en el PATH; si
-falta alguno lo dice y termina antes de crear nada.
+Solo se puede volver a despachar una tarea con status "interrupted" o "failed".
+Esto es un re-dispatch, no una reanudación: el camp sucio de la tarea (el árbol
+de trabajo y los commits que nunca aterrizó) se descarta, se crea un camp nuevo
+y la mission se relanza desde su prompt original como si se acabara de
+despachar: no se recupera nada del trabajo parcial ni de la sesión de agente
+del soldier muerto.
+
+Sin --profile, la tarea se relanza en el harness con el que se despachó, y para
+opencode en la generación (1.x o 2.x) registrada al despachar: si ahora hay otra
+instalada, se rechaza con un mensaje que lo dice, antes de descartar nada. Pasá
+--profile <name> para cambiar la tarea a otro perfil y harness (por ejemplo tras
+agotar cuota o fallar la auth); su sesión de harness previa y su registro de
+falla se limpian. Requiere HERDR_WORKSPACE_ID (corré esto desde un pane
+administrado por herdr) o, con el backend hc, HC_TERMINAL_ID (corré esto desde
+una terminal de la app de Herdr), y que herdr (no hace falta con el backend hc)
+y el CLI de ese harness (claude, pi, opencode o agy) estén en el PATH; si falta
+alguno lo dice y termina antes de crear nada.
 `,
 	},
 

@@ -35,7 +35,7 @@ var commands = []Command{
 	{"dispatch", "Dispatch a soldier (mission or scout) into an isolated camp", dispatchUsage},
 	{"models", "List the model and effort profiles a dispatch can use", modelsUsage},
 	{"yolo", "Turn yolo mode on or off for this project, or print whether it is on", yoloUsage},
-	{"redispatch", "Re-dispatch an interrupted task from its original prompt", redispatchUsage},
+	{"redispatch", "Re-dispatch an interrupted or failed task from its original prompt", redispatchUsage},
 	{"decide", "Answer a blocked task's open question so it can continue", decideUsage},
 	{"prompt", "Send a follow-up prompt to a soldier that already finished", repromptUsage},
 	{"pending", "Record and clear the commander's own pending decisions", pendingUsage},

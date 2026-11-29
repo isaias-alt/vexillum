@@ -228,10 +228,8 @@ func selectDispatchCandidate(
 			firstValidIdx = i
 			firstValidWS = ws
 		}
-		if entry, cooling, err := health.ActiveCooldown(projectRoot, cand.Harness, cand.Model, now); err == nil && cooling {
+		if _, cooling, err := health.ActiveCooldown(projectRoot, cand.Harness, cand.Model, now); err == nil && cooling {
 			continue
-		} else {
-			_ = entry
 		}
 		if i > 0 {
 			fmt.Fprintf(stderr, "%s: failover: skipping unavailable primary profile %q, using %q (%s/%s)\n",

@@ -182,11 +182,10 @@ func inspectProject(kind setupKind, opts setupOptions, projectDir string) (*proj
 	if file, p.chooseSlot, err = install.LocateSlotFile(projectDir); err != nil {
 		return nil, err
 	}
-	if p.chooseSlot && !file.Exists && (p.hasOpenCodeCommander() || p.hasAgyCommander()) {
-		// Neither file exists: OpenCode and agy read AGENTS.md natively, so
-		// that is where the block goes, with no question. (An existing
-		// CLAUDE.md of the user's keeps the block, since OpenCode falls back to
-		// it and creating an AGENTS.md would hide the user's own rules in it.)
+	if p.chooseSlot && ((p.hasOpenCodeCommander() && !file.Exists) || p.hasAgyCommander()) {
+		// OpenCode falls back to an existing CLAUDE.md when no AGENTS.md
+		// exists, whereas agy reads AGENTS.md only. Place a new block in
+		// AGENTS.md without prompting so agy sees it directly.
 		if file, err = install.ReadSlotFile(projectDir, install.AgentsFile); err != nil {
 			return nil, err
 		}

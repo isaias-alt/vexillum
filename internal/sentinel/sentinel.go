@@ -480,7 +480,7 @@ func settleTransition(projectRoot string, task state.Task, newStatus state.Statu
 	}
 	if newStatus == state.StatusBlocked || newStatus == state.StatusFailed {
 		visible, _ := client.AgentReadVisible(task.HerdrAgentName)
-		if failure := soldier.ClassifyHarnessFailure(task.Harness, task.Model, visible+"\n"+task.Output, time.Now().UTC()); failure != nil {
+		if failure := soldier.ClassifyTaskFailure(task, visible, task.Output, time.Now()); failure != nil {
 			task.Status = old
 			return handleClassifiedFailure(projectRoot, task, old, failure, task.Output, visible, client)
 		}
@@ -615,11 +615,15 @@ func settleIdleTask(projectRoot string, task state.Task, client herdr.Client) (b
 	}
 
 	// Before treating an unexplained idle turn as unconfirmed, check whether
-	// the harness terminated on a deterministic quota, billing, auth, or rate
-	// limit failure.
-	visible, _ := client.AgentReadVisible(task.HerdrAgentName)
-	if failure := soldier.ClassifyHarnessFailure(task.Harness, task.Model, visible+"\n"+output, time.Now().UTC()); failure != nil {
-		return handleClassifiedFailure(projectRoot, task, task.Status, failure, output, visible, client)
+	// a submitted turn terminated on a deterministic quota, billing, auth, or
+	// rate limit failure. Guarding on !PromptSubmittedAt.IsZero() ensures an
+	// unsent pasted prompt still routes to interruptUndelivered instead of
+	// being misclassified as a harness failure.
+	if !task.PromptSubmittedAt.IsZero() {
+		visible, _ := client.AgentReadVisible(task.HerdrAgentName)
+		if failure := soldier.ClassifyTaskFailure(task, visible, output, time.Now()); failure != nil {
+			return handleClassifiedFailure(projectRoot, task, task.Status, failure, output, visible, client)
+		}
 	}
 
 	return handleIdleUnconfirmed(projectRoot, task, client, output, readErr)
@@ -879,7 +883,7 @@ func unconfirmedNote(projectRoot string, task state.Task) string {
 	verify := "Do not trust a pane read for liveness (the viewport can be stale): check 'ls " + pause.Path(projectRoot, agent) +
 		"', 'herdr pane list' (agent_status) and this task's output from '" + cmdname.Name + " status'."
 	next := "To carry it on, send it the next step with '" + cmdname.Name + " prompt', or abandon it with '" +
-		cmdname.Name + " strike --discard' once the general approves. Only an interrupted task can be re-dispatched."
+		cmdname.Name + " strike --discard' once the general approves. Only an interrupted or failed task can be re-dispatched."
 
 	if !task.PauseSeenAt.IsZero() {
 		gone := "that pause file is now gone (the soldier removed it when it woke)"

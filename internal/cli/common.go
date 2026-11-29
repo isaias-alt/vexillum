@@ -15,7 +15,9 @@ import (
 	"github.com/isaias-alt/vexillum/internal/doctorcheck"
 	"github.com/isaias-alt/vexillum/internal/health"
 	"github.com/isaias-alt/vexillum/internal/herdr"
+	"github.com/isaias-alt/vexillum/internal/pause"
 	"github.com/isaias-alt/vexillum/internal/project"
+	"github.com/isaias-alt/vexillum/internal/report"
 	"github.com/isaias-alt/vexillum/internal/sentinel"
 	"github.com/isaias-alt/vexillum/internal/soldier"
 	"github.com/isaias-alt/vexillum/internal/state"
@@ -330,6 +332,36 @@ func ensureSentinelRunning(vexillumHome string, stderr io.Writer) {
 // calling this, but with zeroed camp fields (it hasn't acquired a fresh
 // camp yet at that point) - this save is what records the new camp it
 // gets here, same as a fresh dispatch.
+// Injectable probes for unit-testing launch failover in acquireAndRunInHerdr.
+var (
+	cliFailoverLookPath      = exec.LookPath
+	cliFailoverDetectVersion = soldier.DetectHarnessVersion
+)
+
+func isCampSafeForCLIFailover(projectRoot string, task state.Task) bool {
+	if task.CampPath == "" {
+		return false
+	}
+	switch task.Kind {
+	case state.KindScout:
+		if task.HerdrAgentName != "" && report.Exists(projectRoot, task.HerdrAgentName, task.ID) {
+			return false
+		}
+	case state.KindMission:
+		if task.CampBase != "" {
+			has, err := camp.HasNewCommits(task.CampPath, task.CampBase)
+			if err != nil || has {
+				return false
+			}
+		}
+	}
+	dirty, err := camp.IsDirty(task.CampPath)
+	if err != nil || dirty {
+		return false
+	}
+	return true
+}
+
 func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task state.Task, client herdr.Client, stdout, stderr io.Writer) int {
 	projectRoot, err := project.Root(vexillumHome, projectDir)
 	if err != nil {
@@ -349,6 +381,7 @@ func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task sta
 	task.CampSlot = c.Slot
 	task.CampPath = c.Path
 	task.CampBranch = c.Branch
+	task.CampBase = c.Base
 	task.UpdatedAt = time.Now().UTC()
 	if err := state.Save(projectRoot, task); err != nil {
 		// The slot camp.Acquire just leased above is durable in pool.json
@@ -372,13 +405,16 @@ func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task sta
 	for (runErr != nil || (result.Status == state.StatusFailed && result.Failure != nil)) && len(result.FallbackChain) > 0 {
 		failure := result.Failure
 		if failure == nil && runErr != nil {
-			failure = soldier.ExtractHarnessFailure(result.Harness, result.Model, runErr, time.Now().UTC())
+			failure = soldier.ExtractHarnessFailure(result.Harness, result.Model, runErr, time.Now())
 		}
 		if failure == nil {
 			break
 		}
 		now := time.Now().UTC()
 		_ = health.RecordFailure(projectRoot, failure, now)
+		if !isCampSafeForCLIFailover(projectRoot, result) {
+			break
+		}
 
 		nextIdx := -1
 		var nextMajor int
@@ -389,10 +425,10 @@ func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task sta
 			if berr != nil {
 				continue
 			}
-			if _, lerr := exec.LookPath(bin); lerr != nil {
+			if _, lerr := cliFailoverLookPath(bin); lerr != nil {
 				continue
 			}
-			m, v, verr := soldier.DetectHarnessVersion(h)
+			m, v, verr := cliFailoverDetectVersion(h)
 			if verr != nil {
 				continue
 			}
@@ -411,6 +447,9 @@ func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task sta
 
 		if result.HerdrTabID != "" {
 			_ = client.TabClose(result.HerdrTabID)
+		}
+		if result.HerdrAgentName != "" {
+			_ = pause.Remove(projectRoot, result.HerdrAgentName)
 		}
 		chosen := result.FallbackChain[nextIdx]
 		fmt.Fprintf(stderr, "%s: failover: %s (%s) failed with %s, relaunching on %q (%s/%s)\n",
@@ -443,17 +482,23 @@ func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task sta
 		nextTask.HerdrAgentName = ""
 		nextTask.PromptSubmittedAt = time.Time{}
 		nextTask.UpdatedAt = now
-		if saveErr := state.Save(projectRoot, nextTask); saveErr != nil {
+		if _, saveErr := state.Update(projectRoot, nextTask.ID, func(onDisk *state.Task) (bool, error) {
+			*onDisk = nextTask
+			return true, nil
+		}); saveErr != nil {
 			fmt.Fprintf(stderr, cmdname.Name+": persisting failover state: %v\n", saveErr)
 			return 1
 		}
 		result, runErr = soldier.RunInHerdr(vexillumHome, workspaceID, nextTask, c, client)
 	}
+	var terminalFailure *state.TaskFailure
 	if result.Status == state.StatusFailed && result.Failure != nil {
-		_ = health.RecordFailure(projectRoot, result.Failure, time.Now().UTC())
+		terminalFailure = result.Failure
+		_ = health.RecordFailure(projectRoot, terminalFailure, time.Now().UTC())
 	} else if runErr != nil {
-		if f := soldier.ExtractHarnessFailure(result.Harness, result.Model, runErr, time.Now().UTC()); f != nil {
-			_ = health.RecordFailure(projectRoot, f, time.Now().UTC())
+		if f := soldier.ExtractHarnessFailure(result.Harness, result.Model, runErr, time.Now()); f != nil {
+			terminalFailure = f
+			_ = health.RecordFailure(projectRoot, terminalFailure, time.Now().UTC())
 		}
 	}
 	shown := result.Status
@@ -476,21 +521,13 @@ func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task sta
 
 	if runErr != nil {
 		if result.HerdrTabID == "" {
-			// RunInHerdr never got past CreateTab (the only failure path
-			// that leaves HerdrTabID unset - every other one, e.g.
-			// startAgent or the final save, sets it first) - so it never
-			// reached any of its own save points, and the only persisted
-			// state for this task is the one above. Force it to Failed and
-			// persist so this task is left in a normal, strikable state
-			// instead of stuck Pending with a camp slot nothing else can
-			// find its way back to. A later failure (after RunInHerdr's own
-			// saves already ran) is left as RunInHerdr recorded it - it
-			// already reflects the task's real outcome, and overwriting it
-			// here would discard that.
-			result.Status = state.StatusFailed
-			result.Output = runErr.Error()
-			result.UpdatedAt = time.Now().UTC()
-			if saveErr := state.Save(projectRoot, result); saveErr != nil {
+			if _, saveErr := state.Update(projectRoot, result.ID, func(onDisk *state.Task) (bool, error) {
+				onDisk.Status = state.StatusFailed
+				onDisk.Output = runErr.Error()
+				onDisk.Failure = terminalFailure
+				onDisk.UpdatedAt = time.Now().UTC()
+				return true, nil
+			}); saveErr != nil {
 				fmt.Fprintf(stderr, cmdname.Name+": persisting failed state (after: %v): %v\n", runErr, saveErr)
 				return 1
 			}

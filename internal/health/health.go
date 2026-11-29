@@ -35,6 +35,10 @@ const (
 	DefaultQuotaCooldown       = 30 * time.Minute
 	DefaultAuthCooldown        = 1 * time.Hour
 	DefaultUnpaidSubCooldown   = 6 * time.Hour
+
+	// MaxResetCooldown caps parsed ResetAt timestamps so a malformed or distant
+	// reset banner can never lock out a harness indefinitely.
+	MaxResetCooldown = 7 * 24 * time.Hour
 )
 
 // Entry records one active or historical cooldown for a harness or harness/model.
@@ -119,6 +123,8 @@ func RecordFailure(projectRoot string, f *state.TaskFailure, now time.Time) erro
 	until := f.ResetAt.UTC()
 	if until.IsZero() || !until.After(now) {
 		until = now.Add(CooldownDuration(f.Class))
+	} else if maxUntil := now.Add(MaxResetCooldown); until.After(maxUntil) {
+		until = maxUntil
 	}
 
 	h := normalizeHarness(f.Harness)

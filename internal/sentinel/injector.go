@@ -222,7 +222,7 @@ func (i *OpenCodeInjector) sweepOpenCode(root, pane string) int {
 func (i *OpenCodeInjector) sweepAgy(root, pane string) int {
 	info, err := i.Herdr.AgentGet(pane)
 	if err != nil {
-		i.problem(root, "cannot read the agy commander's pane "+pane, err)
+		i.problemFor(harnessAgy, root, "cannot read the agy commander's pane "+pane, err)
 		return 0
 	}
 	if info.Status != "idle" && info.Status != "done" {
@@ -232,7 +232,7 @@ func (i *OpenCodeInjector) sweepAgy(root, pane string) int {
 	claim, err := Claim(root)
 	if claim.Len() == 0 {
 		if err != nil {
-			i.problem(root, "cannot read the wakes", err)
+			i.problemFor(harnessAgy, root, "cannot read the wakes", err)
 		}
 		delete(i.failing, root)
 		return 0
@@ -243,7 +243,7 @@ func (i *OpenCodeInjector) sweepAgy(root, pane string) int {
 		if rerr := claim.Release(); rerr != nil {
 			fmt.Fprintf(i.Log, "sentinel: warning: could not put back a wake for the agy commander of %s: %v\n", filepath.Base(root), rerr)
 		}
-		i.problem(root, "cannot deliver the wake to the agy commander through herdr agent prompt, it stays queued", err)
+		i.problemFor(harnessAgy, root, "cannot deliver the wake to the agy commander through herdr agent prompt, it stays queued", err)
 		return 0
 	}
 	if cerr := claim.Commit(); cerr != nil {
@@ -273,6 +273,10 @@ func (i *OpenCodeInjector) fallbackDue(root string) bool {
 // problem records that delivery for root is failing and logs it once per
 // distinct problem. err may be nil.
 func (i *OpenCodeInjector) problem(root, what string, err error) {
+	i.problemFor(harnessOpenCode, root, what, err)
+}
+
+func (i *OpenCodeInjector) problemFor(harness, root, what string, err error) {
 	if i.failing == nil {
 		i.failing = map[string]failure{}
 	}
@@ -280,7 +284,7 @@ func (i *OpenCodeInjector) problem(root, what string, err error) {
 	if f.since.IsZero() {
 		f.since = i.now()
 	}
-	line := "sentinel: warning: opencode commander of " + filepath.Base(root) + ": " + what
+	line := "sentinel: warning: " + harness + " commander of " + filepath.Base(root) + ": " + what
 	if err != nil {
 		line += ": " + describe(err)
 	}

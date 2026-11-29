@@ -93,3 +93,24 @@ func TestHealth_ClearRemovesCooldown(t *testing.T) {
 		t.Errorf("after Clear, active=%v err=%v, want false/nil", active, err)
 	}
 }
+
+func TestHealth_CapsDistantResetAt(t *testing.T) {
+	root := t.TempDir()
+	now := time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC)
+
+	if err := health.RecordFailure(root, &state.TaskFailure{
+		Class:   state.FailureQuotaExhausted,
+		Harness: "claude",
+		Model:   "sonnet",
+		ResetAt: now.Add(30 * 24 * time.Hour),
+	}, now); err != nil {
+		t.Fatal(err)
+	}
+	entry, active, err := health.ActiveCooldown(root, "claude", "sonnet", now.Add(time.Hour))
+	if err != nil || !active {
+		t.Fatalf("ActiveCooldown = (%+v, %v, %v), want active", entry, active, err)
+	}
+	if want := now.Add(health.MaxResetCooldown); !entry.Until.Equal(want) {
+		t.Errorf("Until = %v, want capped at %v", entry.Until, want)
+	}
+}

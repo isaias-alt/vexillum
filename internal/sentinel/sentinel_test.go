@@ -2732,7 +2732,7 @@ func TestTick_IdleWithRecordedPromptNoteExplainsHowToCarryOn(t *testing.T) {
 	if got.Status != state.StatusUnconfirmed {
 		t.Fatalf("expected unconfirmed, got %s", got.Status)
 	}
-	for _, want := range []string{"Only an interrupted task can be re-dispatched", " prompt", "strike --discard"} {
+	for _, want := range []string{"Only an interrupted or failed task can be re-dispatched", " prompt", "strike --discard"} {
 		if !strings.Contains(got.Output, want) {
 			t.Errorf("expected the note to contain %q, got %q", want, got.Output)
 		}

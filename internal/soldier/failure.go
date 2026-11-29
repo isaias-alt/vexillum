@@ -54,7 +54,7 @@ func ExtractHarnessFailure(harness, model string, err error, now time.Time) *sta
 	return ClassifyHarnessFailure(harness, model, err.Error(), now)
 }
 
-var failureANSIR = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
+var failureANSIR = regexp.MustCompile(`\x1b\[[0-9;:?<>=]*[a-zA-Z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 
 func stripFailureANSI(s string) string {
 	return failureANSIR.ReplaceAllString(s, "")
@@ -86,6 +86,8 @@ var quotaPatterns = []failurePattern{
 	{needle: "weekly limit reached", class: state.FailureQuotaExhausted},
 	{needle: "monthly spend limit", class: state.FailureQuotaExhausted},
 	{needle: "quota_exceeded", class: state.FailureQuotaExhausted},
+	{needle: "quota exceeded", class: state.FailureQuotaExhausted},
+	{needle: "resource_exhausted", class: state.FailureQuotaExhausted},
 }
 
 var billingPatterns = []failurePattern{
@@ -156,7 +158,7 @@ func ClassifyHarnessFailure(harness, model, text string, now time.Time) *state.T
 		return nil
 	}
 	if now.IsZero() {
-		now = time.Now().UTC()
+		now = time.Now()
 	}
 
 	// Filter out known false-positive status bar lines before scanning.
@@ -184,6 +186,62 @@ func ClassifyHarnessFailure(harness, model, text string, now time.Time) *state.T
 		}
 	}
 	return nil
+}
+
+// ClassifyTaskFailure scopes failure classification to avoid false positives
+// from echoed dispatch prompts or earlier scrollback reads: it checks the live
+// visible viewport first (minus any lines verbatim from task.Prompt), and then
+// checks only the trailing 25 non-empty lines after the dispatch prompt in
+// scrollback.
+func ClassifyTaskFailure(task state.Task, visible, scrollback string, now time.Time) *state.TaskFailure {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if vis := stripPromptLines(stripFailureANSI(visible), task.Prompt); strings.TrimSpace(vis) != "" {
+		if f := ClassifyHarnessFailure(task.Harness, task.Model, vis, now); f != nil {
+			return f
+		}
+	}
+	post := afterDispatchPrompt(stripFailureANSI(scrollback))
+	tail := tailNonEmptyLines(stripPromptLines(post, task.Prompt), 25)
+	if strings.TrimSpace(tail) == "" {
+		return nil
+	}
+	return ClassifyHarnessFailure(task.Harness, task.Model, tail, now)
+}
+
+func stripPromptLines(text, prompt string) string {
+	if strings.TrimSpace(prompt) == "" || strings.TrimSpace(text) == "" {
+		return text
+	}
+	lowPrompt := strings.ToLower(prompt)
+	lines := strings.Split(text, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		// Strip lines that are verbatim fragments of the dispatched prompt
+		// echoed back by the terminal (for example a scout prompt listing
+		// error phrases to investigate).
+		if len(trimmed) >= 12 && strings.Contains(lowPrompt, strings.ToLower(trimmed)) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.Join(kept, "\n")
+}
+
+func tailNonEmptyLines(text string, limit int) string {
+	lines := strings.Split(text, "\n")
+	var nonEmpty []string
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			nonEmpty = append(nonEmpty, l)
+		}
+	}
+	if len(nonEmpty) > limit {
+		nonEmpty = nonEmpty[len(nonEmpty)-limit:]
+	}
+	return strings.Join(nonEmpty, "\n")
 }
 
 // ClassifyStartupWall detects interactive login, onboarding, or eligibility
@@ -219,13 +277,13 @@ func filterBenignStatusLines(harness, clean string) string {
 
 func classifyAgyErrorLine(harness, model, text string, now time.Time) *state.TaskFailure {
 	for _, line := range strings.Split(text, "\n") {
-		trimmed := strings.TrimSpace(line)
-		rest, ok := strings.CutPrefix(trimmed, "AGY_ERROR:")
-		if !ok {
+		idx := strings.Index(line, "AGY_ERROR:")
+		if idx < 0 {
 			continue
 		}
+		rest := strings.TrimSpace(line[idx+len("AGY_ERROR:"):])
 		var payload agyErrorPayload
-		if err := json.Unmarshal([]byte(strings.TrimSpace(rest)), &payload); err != nil {
+		if err := json.Unmarshal([]byte(rest), &payload); err != nil {
 			continue
 		}
 		summary := strings.TrimSpace(payload.ShortError)
@@ -234,7 +292,7 @@ func classifyAgyErrorLine(harness, model, text string, now time.Time) *state.Tas
 		}
 		low := strings.ToLower(summary + " " + payload.Status)
 		switch {
-		case payload.ErrorCode == 401 || strings.EqualFold(payload.Status, "UNAUTHENTICATED"):
+		case payload.ErrorCode == 401 || payload.ErrorCode == 403 || strings.EqualFold(payload.Status, "UNAUTHENTICATED") || strings.EqualFold(payload.Status, "PERMISSION_DENIED"):
 			return newTaskFailure(state.FailureAuthFailed, summary, harness, model, false, time.Time{}, now)
 		case payload.ErrorCode == 402:
 			return newTaskFailure(state.FailureUnpaidSubscription, summary, harness, model, false, time.Time{}, now)
@@ -286,12 +344,14 @@ func newTaskFailure(class state.FailureClass, summary, harness, model string, re
 }
 
 var (
-	resetClockR    = regexp.MustCompile(`(?i)resets?\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)`)
+	resetClockR    = regexp.MustCompile(`(?i)resets?\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(?(utc|gmt)\)?)?`)
 	resetDurationR = regexp.MustCompile(`(?i)resets?\s+in\s+(\d+)\s*(h|hr|hrs|hours?|m|min|mins|minutes?)`)
 )
 
 // parseResetTime extracts a best-effort reset timestamp from messages such as
-// "They reset at 9:39 PM" or "Resets in 2h". Returns zero time if none found.
+// "They reset at 9:39 PM" or "Resets in 2h". Unqualified clock times are
+// interpreted in now's location (local wall clock when callers pass time.Now())
+// unless UTC/GMT is explicit, and returned in UTC.
 func parseResetTime(text string, now time.Time) time.Time {
 	if m := resetDurationR.FindStringSubmatch(text); m != nil {
 		n, err := strconv.Atoi(m[1])
@@ -321,8 +381,14 @@ func parseResetTime(text string, now time.Time) time.Time {
 		} else if ampm == "am" && hour == 12 {
 			hour = 0
 		}
-		candidate := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, 0, 0, now.Location())
-		if !candidate.After(now) {
+		loc := now.Location()
+		ref := now
+		if m[4] != "" {
+			loc = time.UTC
+			ref = now.UTC()
+		}
+		candidate := time.Date(ref.Year(), ref.Month(), ref.Day(), hour, minute, 0, 0, loc)
+		if !candidate.After(ref) {
 			candidate = candidate.Add(24 * time.Hour)
 		}
 		return candidate.UTC()

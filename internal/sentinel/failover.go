@@ -11,7 +11,6 @@ import (
 	"github.com/isaias-alt/vexillum/internal/herdr"
 	"github.com/isaias-alt/vexillum/internal/pause"
 	"github.com/isaias-alt/vexillum/internal/report"
-	"github.com/isaias-alt/vexillum/internal/settle"
 	"github.com/isaias-alt/vexillum/internal/soldier"
 	"github.com/isaias-alt/vexillum/internal/state"
 )
@@ -28,9 +27,10 @@ var (
 // task.FallbackChain, and falls back to settling StatusFailed with a wake when
 // no safe failover is possible or the chain is exhausted.
 //
-// Returns (woke, err): woke is true when a wake was written (either because
-// failover was not possible and the task settled StatusFailed, or because the
-// relaunched fallback immediately settled out of Running).
+// Note on rate_limited: all four harnesses (Claude Code, OpenCode, Pi, agy)
+// already run in-process retry/backoff loops for transient 429s before ending
+// the turn, so a turn that terminates and reaches sentinel with rate_limited
+// has already exhausted the harness's own retry budget.
 func handleClassifiedFailure(
 	projectRoot string,
 	task state.Task,
@@ -72,11 +72,39 @@ func handleClassifiedFailure(
 	return true, nil
 }
 
+// isCampSafeForFailover enforces zero-loss failover by failing closed on every
+// check: a scout with an existing report, a mission with new commits (or no
+// recorded CampBase, or a git error), or any camp with uncommitted/untracked
+// edits (or an unreadable git status) is never auto-replaced.
+func isCampSafeForFailover(projectRoot string, task state.Task) bool {
+	if task.CampPath == "" {
+		return false
+	}
+	switch task.Kind {
+	case state.KindScout:
+		if task.HerdrAgentName != "" && report.Exists(projectRoot, task.HerdrAgentName, task.ID) {
+			return false
+		}
+	case state.KindMission:
+		if task.CampBase == "" {
+			return false
+		}
+		has, err := camp.HasNewCommits(task.CampPath, task.CampBase)
+		if err != nil || has {
+			return false
+		}
+	}
+	dirty, err := camp.IsDirty(task.CampPath)
+	if err != nil || dirty {
+		return false
+	}
+	return true
+}
+
 // tryAutoFailover walks task.FallbackChain deterministically when the camp is
-// clean and has no completion signal yet, reusing the same camp worktree.
-// handled is true when failover took ownership of the task (either relaunched
-// and running, or settled on the new harness); false means the caller must
-// settle the original failure normally.
+// leased, clean, and has no deliverable yet, reusing the same camp worktree.
+// All state transitions run under tasks/.lock via state.Update/saveIfRunning
+// so a concurrent vx strike or vx redispatch is never overwritten.
 func tryAutoFailover(
 	projectRoot string,
 	task state.Task,
@@ -87,22 +115,19 @@ func tryAutoFailover(
 	if len(task.FallbackChain) == 0 || task.CampPath == "" || task.HerdrWorkspaceID == "" {
 		return false, false, nil
 	}
-	// Never discard completed work (report or commits) or uncommitted edits.
-	if strong, _, serr := settle.HasCompletionSignal(projectRoot, task); serr != nil || strong {
+	leased, err := camp.LeasedTasks(projectRoot)
+	if err != nil || !leased[task.ID] {
 		return false, false, nil
 	}
-	if dirty, derr := camp.IsDirty(task.CampPath); derr != nil || dirty {
+	if !isCampSafeForFailover(projectRoot, task) {
 		return false, false, nil
 	}
 
-	// Pick the first healthy, available candidate in declared fallback order.
 	chosenIdx, major, version := pickFallbackCandidate(projectRoot, task.FallbackChain, client, now)
 	if chosenIdx < 0 {
 		return false, false, nil
 	}
 
-	// Atomically claim the transition out of Running before closing the dead
-	// tab or launching the replacement soldier.
 	oldTab := task.HerdrTabID
 	oldAgent := task.HerdrAgentName
 	chosen := task.FallbackChain[chosenIdx]
@@ -114,16 +139,13 @@ func tryAutoFailover(
 		return false, false, fmt.Errorf("preparing failover for task %s: %w", task.ID, err)
 	}
 	if !saved {
-		// Another command changed the task status concurrently.
 		return true, false, nil
 	}
 
-	// Clean up the dead soldier's pane and any stale pause/report files.
 	if oldTab != "" {
 		_ = client.TabClose(oldTab)
 	}
 	if oldAgent != "" {
-		_ = report.Remove(projectRoot, oldAgent, task.ID)
 		_ = pause.Remove(projectRoot, oldAgent)
 	}
 
@@ -134,8 +156,6 @@ func tryAutoFailover(
 		Base:   nextTask.CampBase,
 	}
 
-	// Loop through remaining candidates if the replacement itself immediately
-	// fails with another classified unavailability error.
 	cur := nextTask
 	for {
 		result, runErr := soldier.RunInHerdrAtRoot(projectRoot, cur.HerdrWorkspaceID, cur, c, client)
@@ -143,44 +163,52 @@ func tryAutoFailover(
 			return true, false, nil
 		}
 		if runErr == nil && result.Status != state.StatusFailed {
-			// Immediately settled (e.g. done or blocked on the new harness).
 			if werr := recordWake(projectRoot, result, state.StatusRunning, result.Status, ""); werr != nil {
 				return true, false, fmt.Errorf("recording wake after failover for task %s: %w", task.ID, werr)
 			}
 			return true, true, nil
 		}
 
-		// Launch or fast-settle failed on this candidate.
 		nextFailure := result.Failure
 		if nextFailure == nil && runErr != nil {
-			nextFailure = soldier.ExtractHarnessFailure(cur.Harness, cur.Model, runErr, time.Now().UTC())
+			nextFailure = soldier.ExtractHarnessFailure(cur.Harness, cur.Model, runErr, time.Now())
 		}
 		if nextFailure != nil {
 			_ = health.RecordFailure(projectRoot, nextFailure, time.Now().UTC())
 		}
 
-		if result.HerdrTabID != "" {
-			_ = client.TabClose(result.HerdrTabID)
-		}
-		if result.HerdrAgentName != "" {
-			_ = report.Remove(projectRoot, result.HerdrAgentName, cur.ID)
-			_ = pause.Remove(projectRoot, result.HerdrAgentName)
+		// Only advance to another fallback hop when the failure is a classified
+		// harness unavailability error and the camp is still clean/uncommitted.
+		canAdvance := nextFailure != nil && isCampSafeForFailover(projectRoot, result)
+		idx, nextMajor, nextVer := -1, 0, ""
+		if canAdvance {
+			idx, nextMajor, nextVer = pickFallbackCandidate(projectRoot, cur.FallbackChain, client, time.Now().UTC())
 		}
 
-		idx, nextMajor, nextVer := pickFallbackCandidate(projectRoot, cur.FallbackChain, client, time.Now().UTC())
 		if idx < 0 {
-			// Chain exhausted: persist final failed state and emit wake.
-			finalTask := result
-			finalTask.Status = state.StatusFailed
-			if finalTask.Failure == nil {
-				finalTask.Failure = nextFailure
+			// Chain exhausted, unclassified failure, or camp became dirty:
+			// persist final failed state under lock only if still ours.
+			var finalTask state.Task
+			updated, uerr := state.Update(projectRoot, cur.ID, func(onDisk *state.Task) (bool, error) {
+				if onDisk.Redispatches != cur.Redispatches || (onDisk.Status != state.StatusFailed && onDisk.Status != state.StatusPending) {
+					return false, nil
+				}
+				onDisk.Status = state.StatusFailed
+				if onDisk.Failure == nil {
+					onDisk.Failure = nextFailure
+				}
+				if onDisk.Output == "" && runErr != nil {
+					onDisk.Output = runErr.Error()
+				}
+				onDisk.UpdatedAt = time.Now().UTC()
+				finalTask = *onDisk
+				return true, nil
+			})
+			if uerr != nil {
+				return true, false, fmt.Errorf("persisting exhausted failover task %s: %w", cur.ID, uerr)
 			}
-			if finalTask.Output == "" && runErr != nil {
-				finalTask.Output = runErr.Error()
-			}
-			finalTask.UpdatedAt = time.Now().UTC()
-			if serr := state.Save(projectRoot, finalTask); serr != nil {
-				return true, false, fmt.Errorf("persisting exhausted failover task %s: %w", cur.ID, serr)
+			if !updated {
+				return true, false, nil
 			}
 			if werr := recordWake(projectRoot, finalTask, state.StatusRunning, state.StatusFailed, ""); werr != nil {
 				return true, false, fmt.Errorf("recording wake for exhausted failover task %s: %w", cur.ID, werr)
@@ -188,12 +216,36 @@ func tryAutoFailover(
 			return true, true, nil
 		}
 
+		// Claim the next hop atomically under lock, verifying the task was not
+		// struck or redispatched and the camp is still leased to it.
 		nextCand := cur.FallbackChain[idx]
 		rem := append([]state.FallbackCandidate(nil), cur.FallbackChain[idx+1:]...)
-		cur = prepareFailoverTask(cur, nextFailure, nextCand, rem, nextMajor, nextVer, time.Now().UTC())
-		if serr := state.Save(projectRoot, cur); serr != nil {
-			return true, false, fmt.Errorf("persisting chained failover task %s: %w", cur.ID, serr)
+		nextAttempt := prepareFailoverTask(cur, nextFailure, nextCand, rem, nextMajor, nextVer, time.Now().UTC())
+		hopSaved, uerr := state.Update(projectRoot, cur.ID, func(onDisk *state.Task) (bool, error) {
+			if onDisk.Redispatches != cur.Redispatches || (onDisk.Status != state.StatusFailed && onDisk.Status != state.StatusPending) {
+				return false, nil
+			}
+			leasedNow, lerr := camp.LeasedTasks(projectRoot)
+			if lerr != nil || !leasedNow[cur.ID] {
+				return false, nil
+			}
+			*onDisk = nextAttempt
+			return true, nil
+		})
+		if uerr != nil {
+			return true, false, fmt.Errorf("persisting chained failover task %s: %w", cur.ID, uerr)
 		}
+		if !hopSaved {
+			return true, false, nil
+		}
+
+		if result.HerdrTabID != "" {
+			_ = client.TabClose(result.HerdrTabID)
+		}
+		if result.HerdrAgentName != "" {
+			_ = pause.Remove(projectRoot, result.HerdrAgentName)
+		}
+		cur = nextAttempt
 	}
 }
 

@@ -32,10 +32,17 @@ an error listing the valid ones; "default" selects the table's default
 entry. Which profile fits a task is your call. See the vexillum skill.
 
 A profile may also name the harness (the agent CLI) its soldier runs on, in
-models.json: "claude" (the default when it names none), "pi" or "opencode". The
-harness is recorded on the task and kept by 'vx redispatch'. A pi
-soldier is answered as free text when it blocks (it has no question selector
-to press a key in), and needs the pi CLI on PATH.
+models.json: "claude" (the default when it names none), "pi", "opencode" or
+"agy" (Google Antigravity CLI). The harness is recorded on the task and kept by
+'vx redispatch'. A pi or agy soldier is answered as free text
+when it blocks (neither uses Claude Code's question selector), and needs its
+CLI on PATH.
+
+On a profile that selects the agy harness, --model is an Antigravity model slug
+such as gemini-4-neon-high or claude-sonnet-5-5-medium ('agy models' lists what
+your account can run), and --effort is low, medium, high, xhigh or max. Interactive
+soldiers run with --dangerously-skip-permissions inside a herdr pane (or Herdr
+app terminal), and first-run camp trust prompts are dismissed automatically.
 
 On a profile that selects the opencode harness, --model is provider/model with
 an optional #variant, such as opencode/glm-5.3-flash-free or
@@ -69,7 +76,7 @@ never dispatch against a prompt, repository, or machine where reading
 sensitive host state would be a problem. Requires HERDR_WORKSPACE_ID (run
 this from inside a herdr-managed pane) or, with the hc backend, HC_TERMINAL_ID
 (run it from inside a Herdr app terminal), and both herdr (not needed with
-the hc backend) and the harness's CLI (claude, pi or opencode) on PATH; if any is missing it says so and exits before
+the hc backend) and the harness's CLI (claude, pi, opencode or agy) on PATH; if any is missing it says so and exits before
 creating anything ('vx doctor' checks your setup).
 
 The task records the commander that dispatched it: the project its Stop hook

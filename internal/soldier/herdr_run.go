@@ -359,14 +359,6 @@ func RunInHerdrAtRoot(projectRoot, workspaceID string, task state.Task, c camp.C
 	// rate limit) before corroborating status, so a quota banner marked
 	// "blocked" by herdr (OpenCode 2.2.7) or an immediate idle exit on auth
 	// error never settles as a false Blocked (nil Decision) or false Done.
-	combined := task.Output
-	var visible string
-	if MapAgentStatus(status) == state.StatusBlocked || MapAgentStatus(status) == state.StatusFailed || strings.TrimSpace(task.Output) == "" {
-		if v, verr := client.AgentReadVisible(agentName); verr == nil {
-			visible = v
-			combined = v + "\n" + combined
-		}
-	}
 	strongDone := false
 	if MapAgentStatus(status) == state.StatusDone {
 		if strong, _, serr := settle.HasCompletionSignal(projectRoot, task); serr == nil && strong {
@@ -374,7 +366,8 @@ func RunInHerdrAtRoot(projectRoot, workspaceID string, task state.Task, c camp.C
 		}
 	}
 	if !strongDone {
-		if failure := ClassifyHarnessFailure(task.Harness, task.Model, combined, time.Now().UTC()); failure != nil {
+		visible, _ := client.AgentReadVisible(agentName)
+		if failure := ClassifyTaskFailure(task, visible, task.Output, time.Now()); failure != nil {
 			task.Status = state.StatusFailed
 			task.Failure = failure
 			task.Decision = nil
@@ -1113,7 +1106,7 @@ func corroboratedStatus(projectRoot string, task state.Task, liveStatus string) 
 func failHerdrTask(projectRoot string, task state.Task, cause error) (state.Task, error) {
 	task.Status = state.StatusFailed
 	task.Output = cause.Error()
-	task.Failure = ExtractHarnessFailure(task.Harness, task.Model, cause, time.Now().UTC())
+	task.Failure = ExtractHarnessFailure(task.Harness, task.Model, cause, time.Now())
 	task.UpdatedAt = time.Now().UTC()
 	saved, err := updateTask(projectRoot, task.ID, func(current *state.Task) {
 		current.Status = task.Status
@@ -1227,6 +1220,21 @@ func startAgentOnce(client herdr.Client, harness Harness, name, paneID string, e
 		return err
 	}
 	if !herdr.IsNotReady(err) {
+		if herdr.IsNotRunning(err) {
+			now := time.Now()
+			if f := ClassifyHarnessFailure(harness.HerdrAgentKind(), "", err.Error(), now); f != nil {
+				return &HarnessFailureError{Failure: f, Cause: err}
+			}
+			return &HarnessFailureError{
+				Failure: &state.TaskFailure{
+					Class:      state.FailureStartupFailed,
+					Summary:    truncateRunes(err.Error(), 180),
+					Harness:    harness.HerdrAgentKind(),
+					DetectedAt: now.UTC(),
+				},
+				Cause: err,
+			}
+		}
 		return err
 	}
 
@@ -1253,7 +1261,7 @@ func startAgentOnce(client herdr.Client, harness Harness, name, paneID string, e
 
 	// Fail fast on interactive login, eligibility, or missing-provider walls
 	// instead of polling through the full notReadyPollWindow.
-	if wall := ClassifyStartupWall(harness.HerdrAgentKind(), "", visibleOut+"\n"+recentOut, time.Now().UTC()); wall != nil {
+	if wall := ClassifyStartupWall(harness.HerdrAgentKind(), "", visibleOut+"\n"+recentOut, time.Now()); wall != nil {
 		return &HarnessFailureError{Failure: wall, Cause: err}
 	}
 
@@ -1263,7 +1271,15 @@ func startAgentOnce(client herdr.Client, harness Harness, name, paneID string, e
 	if waitUntilReady(client, name, notReadyPollWindow, notReadyPollInterval) {
 		return nil
 	}
-	return err
+	return &HarnessFailureError{
+		Failure: &state.TaskFailure{
+			Class:      state.FailureStartupFailed,
+			Summary:    truncateRunes(err.Error(), 180),
+			Harness:    harness.HerdrAgentKind(),
+			DetectedAt: time.Now().UTC(),
+		},
+		Cause: err,
+	}
 }
 
 // waitUntilReady polls client.AgentReady for name until it reports ready or

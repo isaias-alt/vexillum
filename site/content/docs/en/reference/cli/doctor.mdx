@@ -45,6 +45,14 @@ any other is a warning), a warning when an older 1.x install shadows a 2.x one
 in PATH (it names both), and whether herdr's integration for opencode is
 installed and current ('herdr integration install opencode').
 
+The same goes for Antigravity (agy), when a profile selects the agy harness, an
+agy binary is on PATH, or agy is a configured commander: the binary, its
+version (1.x), whether herdr's integration for antigravity-cli is installed
+('herdr integration install antigravity-cli'), and a non-blocking warning when
+consumer OAuth appears active instead of GEMINI_API_KEY or GCP ADC. For an agy
+commander, doctor also checks its registration in commanders.json and that the
+vexillum block lives in AGENTS.md.
+
 For a pi commander doctor checks, in place of the Stop hook, that
 .pi/extensions/vexillum-wake.ts is there and equal to the copy this binary
 carries (current, stale or edited by hand), that .pi/settings.json lists

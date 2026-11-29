@@ -260,3 +260,52 @@ func TestTick_FailoverSkipsCoolingDownCandidate(t *testing.T) {
 		t.Fatalf("got (%q, %q, %q), want running on agy/scout-facts-agy (skipping cooled-down pi)", got.Status, got.Harness, got.Profile)
 	}
 }
+
+func TestTick_FailoverFailsClosedWhenMissionHasNoCampBase(t *testing.T) {
+	home := t.TempDir()
+	root := projectRoot(home, "proj-no-base")
+	campDir := initCleanCampRepo(t)
+
+	t.Cleanup(sentinel.SetFailoverProbes(
+		func(bin string) (string, error) { return "/usr/local/bin/" + bin, nil },
+		func(harness string) (int, string, error) { return 0, "", nil },
+	))
+
+	task := newRunningTask(t, root, "vx-nobase")
+	task.Kind = state.KindMission
+	task.Harness = soldier.HarnessOpenCode
+	task.Model = "opencode/deepseek-v4.1-flash-free"
+	task.CampSlot = 1
+	task.CampPath = campDir
+	task.CampBase = "" // cannot verify commits
+	task.HerdrWorkspaceID = "w2P"
+	task.HerdrTabID = "w2P:t5"
+	task.FallbackChain = []state.FallbackCandidate{
+		{Profile: "mission-big-agy", Harness: soldier.HarnessAgy, Model: "gemini-4-neon-high", Effort: "high"},
+	}
+	if err := state.Save(root, task); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &failoverHerdr{
+		fakeHerdr: fakeHerdr{
+			statuses:          map[string]string{"vx-nobase": "blocked"},
+			readVisibleOutput: "You've used today's free messages. They reset at 9:39 PM.",
+		},
+	}
+
+	woke, err := sentinel.Tick(home, client)
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if woke != 1 {
+		t.Fatalf("woke = %d, want 1 (unverifiable mission must not failover)", woke)
+	}
+	got, err := state.Load(root, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != state.StatusFailed || len(client.startedKind) != 0 {
+		t.Fatalf("status=%q started=%v, want failed with zero relaunches", got.Status, client.startedKind)
+	}
+}

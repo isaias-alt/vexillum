@@ -34,10 +34,17 @@ vexillum.
 
 Un perfil también puede nombrar, en models.json, el harness (el CLI de agente)
 en el que corre su soldier: "claude" (el valor por defecto cuando no nombra
-ninguno), "pi" u "opencode". El harness queda registrado en la tarea y 'vx
-redispatch' lo conserva. A un soldier de pi se le responde con texto libre
-cuando se bloquea (no tiene un selector donde pulsar una tecla), y necesita el
-CLI pi en el PATH.
+ninguno), "pi", "opencode" o "agy" (Google Antigravity CLI). El harness queda
+registrado en la tarea y 'vx redispatch' lo conserva. A un soldier de pi o agy
+se le responde con texto libre cuando se bloquea (ninguno usa el selector de
+preguntas de Claude Code), y necesita su CLI en el PATH.
+
+En un perfil que selecciona el harness agy, --model es un slug de modelo de
+Antigravity como gemini-4-neon-high o claude-sonnet-5-5-medium ('agy models'
+lista los que tu cuenta puede correr), y --effort es low, medium, high, xhigh o
+max. Los soldiers interactivos corren con --dangerously-skip-permissions dentro
+de un pane de herdr (o terminal de la app de Herdr), y el diálogo inicial de
+confianza del camp se acepta automáticamente.
 
 En un perfil que selecciona el harness opencode, --model es un provider/model con
 un #variant opcional, como opencode/glm-5.3-flash-free o
@@ -72,7 +79,7 @@ contra un prompt, un repositorio o una máquina donde leer estado sensible del
 host sería un problema. Requiere HERDR_WORKSPACE_ID (corré esto desde un pane
 administrado por herdr) o, con el backend hc, HC_TERMINAL_ID (corré esto desde
 una terminal de la app de Herdr), y que herdr (no hace falta con el backend hc)
-y el CLI del harness (claude, pi u opencode) estén en el PATH; si falta alguno lo dice y termina antes de crear nada ('vx doctor'
+y el CLI del harness (claude, pi, opencode o agy) estén en el PATH; si falta alguno lo dice y termina antes de crear nada ('vx doctor'
 revisa tu configuración).
 
 La tarea registra al commander que la despachó: el proyecto que drena el await
