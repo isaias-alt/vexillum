@@ -49,3 +49,18 @@ func SetTryAcquireLock(f func(string) (func(), error)) (restore func()) {
 
 // RecordWakeForTest writes w into root's wake queue as the sentinel does.
 func RecordWakeForTest(root string, w Wake) error { return writeWake(root, w) }
+
+// SetFailoverProbes swaps binary lookup and harness version detection used by
+// sentinel auto-failover for the duration of a test.
+func SetFailoverProbes(
+	lookPath func(string) (string, error),
+	detectVersion func(string) (int, string, error),
+) (restore func()) {
+	oldLook, oldDetect := failoverLookPath, failoverDetectVersion
+	failoverLookPath = lookPath
+	failoverDetectVersion = detectVersion
+	return func() {
+		failoverLookPath = oldLook
+		failoverDetectVersion = oldDetect
+	}
+}

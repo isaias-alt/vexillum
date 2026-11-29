@@ -13,6 +13,7 @@ import (
 	"github.com/isaias-alt/vexillum/internal/camp"
 	"github.com/isaias-alt/vexillum/internal/cmdname"
 	"github.com/isaias-alt/vexillum/internal/doctorcheck"
+	"github.com/isaias-alt/vexillum/internal/health"
 	"github.com/isaias-alt/vexillum/internal/herdr"
 	"github.com/isaias-alt/vexillum/internal/project"
 	"github.com/isaias-alt/vexillum/internal/sentinel"
@@ -365,6 +366,96 @@ func acquireAndRunInHerdr(projectDir, vexillumHome, workspaceID string, task sta
 	}
 
 	result, runErr := soldier.RunInHerdr(vexillumHome, workspaceID, task, c, client)
+	// On immediate launch/fast-settle classified harness failure, record
+	// cooldown and deterministically walk any remaining explicit fallback
+	// candidates on the same clean camp.
+	for (runErr != nil || (result.Status == state.StatusFailed && result.Failure != nil)) && len(result.FallbackChain) > 0 {
+		failure := result.Failure
+		if failure == nil && runErr != nil {
+			failure = soldier.ExtractHarnessFailure(result.Harness, result.Model, runErr, time.Now().UTC())
+		}
+		if failure == nil {
+			break
+		}
+		now := time.Now().UTC()
+		_ = health.RecordFailure(projectRoot, failure, now)
+
+		nextIdx := -1
+		var nextMajor int
+		var nextVersion string
+		for i, cand := range result.FallbackChain {
+			h := normalizedHarnessName(cand.Harness)
+			bin, berr := soldier.HarnessBinary(h)
+			if berr != nil {
+				continue
+			}
+			if _, lerr := exec.LookPath(bin); lerr != nil {
+				continue
+			}
+			m, v, verr := soldier.DetectHarnessVersion(h)
+			if verr != nil {
+				continue
+			}
+			if herdr.RecordedBackend(client) == herdr.BackendHC && h == soldier.HarnessOpenCode && m != 2 {
+				continue
+			}
+			if _, cooling, cerr := health.ActiveCooldown(projectRoot, h, cand.Model, now); cerr == nil && cooling {
+				continue
+			}
+			nextIdx, nextMajor, nextVersion = i, m, v
+			break
+		}
+		if nextIdx < 0 {
+			break
+		}
+
+		if result.HerdrTabID != "" {
+			_ = client.TabClose(result.HerdrTabID)
+		}
+		chosen := result.FallbackChain[nextIdx]
+		fmt.Fprintf(stderr, "%s: failover: %s (%s) failed with %s, relaunching on %q (%s/%s)\n",
+			cmdname.Name, result.Harness, result.Model, failure.Class, chosen.Profile, normalizedHarnessName(chosen.Harness), chosen.Model)
+
+		nextTask := result
+		nextTask.FailoverAttempts = append(append([]state.FailoverAttempt(nil), result.FailoverAttempts...), state.FailoverAttempt{
+			Profile:  result.Profile,
+			Harness:  result.Harness,
+			Model:    result.Model,
+			Effort:   result.Effort,
+			Class:    failure.Class,
+			Summary:  failure.Summary,
+			FailedAt: now,
+		})
+		nextTask.FallbackChain = append([]state.FallbackCandidate(nil), result.FallbackChain[nextIdx+1:]...)
+		nextTask.Profile = chosen.Profile
+		nextTask.Harness = normalizedHarnessName(chosen.Harness)
+		nextTask.Model = chosen.Model
+		nextTask.Effort = chosen.Effort
+		nextTask.HarnessMajor = nextMajor
+		nextTask.HarnessVersion = nextVersion
+		nextTask.HarnessSession = ""
+		nextTask.Status = state.StatusPending
+		nextTask.Failure = nil
+		nextTask.Decision = nil
+		nextTask.Output = ""
+		nextTask.HerdrTabID = ""
+		nextTask.HerdrPaneID = ""
+		nextTask.HerdrAgentName = ""
+		nextTask.PromptSubmittedAt = time.Time{}
+		nextTask.UpdatedAt = now
+		if saveErr := state.Save(projectRoot, nextTask); saveErr != nil {
+			fmt.Fprintf(stderr, cmdname.Name+": persisting failover state: %v\n", saveErr)
+			return 1
+		}
+		result, runErr = soldier.RunInHerdr(vexillumHome, workspaceID, nextTask, c, client)
+	}
+	if result.Status == state.StatusFailed && result.Failure != nil {
+		_ = health.RecordFailure(projectRoot, result.Failure, time.Now().UTC())
+	} else if runErr != nil {
+		if f := soldier.ExtractHarnessFailure(result.Harness, result.Model, runErr, time.Now().UTC()); f != nil {
+			_ = health.RecordFailure(projectRoot, f, time.Now().UTC())
+		}
+	}
 	shown := result.Status
 	if runErr != nil && result.HerdrTabID == "" {
 		// RunInHerdr failed before it created anything; the failed state is

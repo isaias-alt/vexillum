@@ -662,6 +662,13 @@ func currentBranch(dir string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// IsDirty reports whether the git worktree at campPath has uncommitted or
+// untracked changes. Used by sentinel failover to refuse automatically
+// replacing a soldier that already wrote partial work into its camp.
+func IsDirty(campPath string) (bool, error) {
+	return isDirty(campPath)
+}
+
 func isDirty(dir string) (bool, error) {
 	out, err := runGit(dir, "status", "--porcelain")
 	if err != nil {

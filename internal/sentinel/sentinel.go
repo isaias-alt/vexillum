@@ -25,7 +25,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -482,13 +481,8 @@ func settleTransition(projectRoot string, task state.Task, newStatus state.Statu
 	if newStatus == state.StatusBlocked || newStatus == state.StatusFailed {
 		visible, _ := client.AgentReadVisible(task.HerdrAgentName)
 		if failure := soldier.ClassifyHarnessFailure(task.Harness, task.Model, visible+"\n"+task.Output, time.Now().UTC()); failure != nil {
-			newStatus = state.StatusFailed
-			task.Status = state.StatusFailed
-			task.Failure = failure
-			task.Decision = nil
-			if strings.TrimSpace(task.Output) == "" && strings.TrimSpace(visible) != "" {
-				task.Output = visible
-			}
+			task.Status = old
+			return handleClassifiedFailure(projectRoot, task, old, failure, task.Output, visible, client)
 		}
 	}
 	if newStatus == state.StatusBlocked {
@@ -625,29 +619,7 @@ func settleIdleTask(projectRoot string, task state.Task, client herdr.Client) (b
 	// limit failure.
 	visible, _ := client.AgentReadVisible(task.HerdrAgentName)
 	if failure := soldier.ClassifyHarnessFailure(task.Harness, task.Model, visible+"\n"+output, time.Now().UTC()); failure != nil {
-		old := task.Status
-		task.Status = state.StatusFailed
-		task.Failure = failure
-		task.Decision = nil
-		task.IdleUnconfirmedSince = time.Time{}
-		task.PauseSeenAt = time.Time{}
-		task.UpdatedAt = time.Now().UTC()
-		if strings.TrimSpace(output) != "" {
-			task.Output = output
-		} else if strings.TrimSpace(visible) != "" {
-			task.Output = visible
-		}
-		saved, err := saveIfRunning(projectRoot, task)
-		if err != nil {
-			return false, fmt.Errorf("persisting failed task %s: %w", task.ID, err)
-		}
-		if !saved {
-			return false, nil
-		}
-		if err := recordWake(projectRoot, task, old, state.StatusFailed, ""); err != nil {
-			return false, fmt.Errorf("recording wake for failed task %s: %w", task.ID, err)
-		}
-		return true, nil
+		return handleClassifiedFailure(projectRoot, task, task.Status, failure, output, visible, client)
 	}
 
 	return handleIdleUnconfirmed(projectRoot, task, client, output, readErr)

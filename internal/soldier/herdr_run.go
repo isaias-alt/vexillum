@@ -126,6 +126,13 @@ func RunInHerdr(vexillumHome, workspaceID string, task state.Task, c camp.Camp, 
 	if err != nil {
 		return task, fmt.Errorf("resolving project root: %w", err)
 	}
+	return RunInHerdrAtRoot(projectRoot, workspaceID, task, c, client)
+}
+
+// RunInHerdrAtRoot is RunInHerdr when the caller already holds the resolved
+// projectRoot (~/.vexillum/projects/<key>), such as sentinel failover reusing
+// an existing clean camp without knowing the original checkout directory.
+func RunInHerdrAtRoot(projectRoot, workspaceID string, task state.Task, c camp.Camp, client herdr.Client) (state.Task, error) {
 
 	// Resolved before anything is created, so a task naming a harness this
 	// build cannot drive fails here and not halfway through a launch.

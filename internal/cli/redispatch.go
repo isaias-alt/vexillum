@@ -5,11 +5,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/isaias-alt/vexillum/internal/camp"
 	"github.com/isaias-alt/vexillum/internal/cmdname"
 	"github.com/isaias-alt/vexillum/internal/herdr"
+	"github.com/isaias-alt/vexillum/internal/models"
 	"github.com/isaias-alt/vexillum/internal/pause"
 	"github.com/isaias-alt/vexillum/internal/project"
 	"github.com/isaias-alt/vexillum/internal/report"
@@ -17,24 +19,27 @@ import (
 	"github.com/isaias-alt/vexillum/internal/state"
 )
 
-const redispatchUsage = `Re-dispatch an interrupted task from its original prompt.
+const redispatchUsage = `Re-dispatch an interrupted or failed task from its original prompt.
 
 Usage:
-  ` + cmdname.Name + ` redispatch <task-id>
+  ` + cmdname.Name + ` redispatch <task-id> [--profile <name>]
 
-Only a task in status "interrupted" can be re-dispatched. This is
+Only a task in status "interrupted" or "failed" can be re-dispatched. This is
 re-dispatch, not resumption: the task's dirty camp (working tree and any
 commits it never landed) is discarded, a fresh camp is created, and the
 mission is relaunched from its original prompt as if freshly dispatched -
 none of the dead soldier's partial work or agent session is recovered.
-The task is relaunched on the harness it was dispatched with, and for opencode
-on the generation (1.x or 2.x) recorded at dispatch: if a different one is
-installed now, it is refused with a message saying so, before anything is
-discarded. Requires
+
+Without --profile, the task is relaunched on the harness it was dispatched with,
+and for opencode on the generation (1.x or 2.x) recorded at dispatch: if a
+different one is installed now, it is refused with a message saying so, before
+anything is discarded. Pass --profile <name> to switch the task to another
+profile and harness (for example after quota exhaustion or auth failure); its
+old harness session and failure record are cleared. Requires
 HERDR_WORKSPACE_ID (run this from inside a herdr-managed pane) or, with the
 hc backend, HC_TERMINAL_ID (run it from inside a Herdr app terminal), and
-both herdr (not needed with the hc backend) and that harness's CLI (claude, pi
-or opencode) on PATH; if any is missing it says so
+both herdr (not needed with the hc backend) and that harness's CLI (claude, pi,
+opencode or agy) on PATH; if any is missing it says so
 and exits before creating anything.
 `
 
@@ -49,13 +54,34 @@ func Redispatch(args []string) int {
 		return 1
 	}
 
+	taskID, profile, err := parseRedispatchArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+		return 1
+	}
+
 	projectDir, vexillumHome, err := resolveDirs()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
 		return 1
 	}
 
-	workspaceID, err := harnessPreconditions("redispatch", taskHarness(projectDir, vexillumHome, args[0]), os.Getenv, exec.LookPath)
+	targetHarness := taskHarness(projectDir, vexillumHome, taskID)
+	if profile != "" {
+		tbl, err := models.Load(projectDir, vexillumHome)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+			return 1
+		}
+		choice, err := tbl.Lookup(profile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+			return 1
+		}
+		targetHarness = choice.Harness
+	}
+
+	workspaceID, err := harnessPreconditions("redispatch", targetHarness, os.Getenv, exec.LookPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
 		return 1
@@ -69,7 +95,32 @@ func Redispatch(args []string) int {
 
 	ensureSentinelRunning(vexillumHome, os.Stderr)
 
-	return runRedispatch(projectDir, vexillumHome, workspaceID, args[0], herdr.Default(), os.Stdout, os.Stderr)
+	return runRedispatchWithProfile(projectDir, vexillumHome, workspaceID, taskID, profile, herdr.Default(), os.Stdout, os.Stderr)
+}
+
+func parseRedispatchArgs(args []string) (taskID, profile string, err error) {
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--profile":
+			if i+1 >= len(args) {
+				return "", "", fmt.Errorf("--profile requires a value (see '%s models')", cmdname.Name)
+			}
+			i++
+			profile = args[i]
+		default:
+			if strings.HasPrefix(args[i], "-") {
+				return "", "", fmt.Errorf("unknown flag %q", args[i])
+			}
+			if taskID != "" {
+				return "", "", fmt.Errorf("unexpected extra argument %q", args[i])
+			}
+			taskID = args[i]
+		}
+	}
+	if taskID == "" {
+		return "", "", fmt.Errorf("missing task id")
+	}
+	return taskID, profile, nil
 }
 
 // taskHarness is the harness name recorded on the task with the given id, or
@@ -92,6 +143,19 @@ func taskHarness(projectDir, vexillumHome, id string) string {
 }
 
 func runRedispatch(projectDir, vexillumHome, workspaceID, taskID string, client herdr.Client, stdout, stderr io.Writer) int {
+	return runRedispatchWithProfile(projectDir, vexillumHome, workspaceID, taskID, "", client, stdout, stderr)
+}
+
+type redispatchOverride struct {
+	set       bool
+	profile   string
+	harness   string
+	model     string
+	effort    string
+	fallbacks []state.FallbackCandidate
+}
+
+func runRedispatchWithProfile(projectDir, vexillumHome, workspaceID, taskID, profile string, client herdr.Client, stdout, stderr io.Writer) int {
 	if err := state.ValidateID(taskID); err != nil {
 		fmt.Fprintln(stderr, cmdname.Name+":", err)
 		return 1
@@ -109,34 +173,62 @@ func runRedispatch(projectDir, vexillumHome, workspaceID, taskID string, client 
 		return 1
 	}
 
-	// The task keeps the harness it was dispatched with. One this build
-	// cannot drive is refused before the old camp is discarded, so the task
-	// is left as it was.
-	if _, err := soldier.HarnessFor(task.Harness); err != nil {
+	var override redispatchOverride
+	targetHarness := task.Harness
+	if profile != "" {
+		tbl, err := models.Load(projectDir, vexillumHome)
+		if err != nil {
+			fmt.Fprintln(stderr, cmdname.Name+":", err)
+			return 1
+		}
+		chain, err := tbl.ResolveChain(profile)
+		if err != nil {
+			fmt.Fprintln(stderr, cmdname.Name+":", err)
+			return 1
+		}
+		primary := chain[0]
+		h := normalizedHarnessName(primary.Harness)
+		if err := soldier.ValidateModelEffort(h, primary.Model, primary.Effort); err != nil {
+			fmt.Fprintln(stderr, cmdname.Name+":", err)
+			return 1
+		}
+		override = redispatchOverride{
+			set:       true,
+			profile:   primary.Profile,
+			harness:   h,
+			model:     primary.Model,
+			effort:    primary.Effort,
+			fallbacks: toFallbackCandidates(chain[1:]),
+		}
+		targetHarness = h
+	}
+
+	// The target harness must be one this build can drive; checked before the
+	// old camp is discarded so the task is left as it was on error.
+	if _, err := soldier.HarnessFor(targetHarness); err != nil {
 		fmt.Fprintf(stderr, cmdname.Name+": task %s: %v\n", taskID, err)
 		return 1
 	}
 
 	// The generation of the harness CLI the task was dispatched on is the one
-	// it is relaunched on. Checked before the old camp is discarded: a task
-	// whose recorded generation is no longer installed is left as it was.
-	major, version, err := soldier.DetectHarnessVersion(task.Harness)
+	// it is relaunched on (unless --profile explicitly switches profiles).
+	major, version, err := soldier.DetectHarnessVersion(targetHarness)
 	if err != nil {
 		fmt.Fprintf(stderr, cmdname.Name+": task %s: %v\n", taskID, err)
 		return 1
 	}
-	if task.HarnessMajor != 0 && major != task.HarnessMajor {
+	if !override.set && task.HarnessMajor != 0 && major != task.HarnessMajor {
 		fmt.Fprintf(stderr, cmdname.Name+": task %s was dispatched on %s %d.x but %s %s is installed now: install the %d.x it was dispatched on to redispatch it, or strike it and dispatch a new task\n",
 			taskID, task.Harness, task.HarnessMajor, task.Harness, version, task.HarnessMajor)
 		return 1
 	}
 
-	if task.Status != state.StatusInterrupted {
+	if task.Status != state.StatusInterrupted && task.Status != state.StatusFailed {
 		hint := "a done mission is landed with '" + cmdname.Name + " land' and struck; a running one is left alone"
 		if task.Status == state.StatusUnconfirmed {
 			hint = "an unconfirmed soldier's pane is still open, so check it, then carry it on with '" + cmdname.Name + " prompt', or abandon it with '" + cmdname.Name + " strike --discard' once the general approves"
 		}
-		fmt.Fprintf(stderr, cmdname.Name+": task %s is %s, not interrupted - only an interrupted task can be re-dispatched (%s)\n", taskID, task.Status, hint)
+		fmt.Fprintf(stderr, cmdname.Name+": task %s is %s, not interrupted or failed - only an interrupted or failed task can be re-dispatched (%s)\n", taskID, task.Status, hint)
 		return 1
 	}
 
@@ -152,35 +244,18 @@ func runRedispatch(projectDir, vexillumHome, workspaceID, taskID string, client 
 		}
 	}
 
-	// The fresh run below reuses this task's original, unchanged prompt
-	// (task.Prompt never gets its report instructions written back onto
-	// it - see internal/soldier.RunInHerdr), so its candidate agent name
-	// (internal/soldier.herdrAgentName, a slug of that same prompt) will
-	// very likely come out identical to the dead soldier's. Any report
-	// the dead soldier left behind at that exact path must be cleared
-	// before relaunching - otherwise it could be mistaken for the new
-	// attempt's own report (e.g. by 'vx strike' gating on mere
-	// existence) even if the new soldier never gets around to writing
-	// one itself.
 	if task.HerdrAgentName != "" {
 		if err := report.Remove(projectRoot, task.HerdrAgentName, task.ID); err != nil {
 			fmt.Fprintf(stderr, cmdname.Name+": %v\n", err)
 			return 1
 		}
-		// Same reasoning as report.Remove above: a leftover pause file
-		// from the dead soldier's previous life would sit at the exact
-		// path the freshly re-dispatched soldier is about to be told to
-		// write to, and could be mistaken for its own declaration.
 		if err := pause.Remove(projectRoot, task.HerdrAgentName); err != nil {
 			fmt.Fprintf(stderr, cmdname.Name+": %v\n", err)
 			return 1
 		}
 	}
 
-	// The reset is applied to the record on disk under the tasks lock, so a
-	// write made since this command loaded it (the sentinel's transcript
-	// refresh, say) is built on, not overwritten with the loaded copy.
-	task, err = updateRedispatchReset(projectRoot, taskID, major, version)
+	task, err = updateRedispatchReset(projectRoot, taskID, major, version, override)
 	if err != nil {
 		fmt.Fprintf(stderr, cmdname.Name+": persisting reset task: %v\n", err)
 		return 1
@@ -193,12 +268,22 @@ func runRedispatch(projectDir, vexillumHome, workspaceID, taskID string, client 
 // updateRedispatchReset puts a task back to the state of a fresh dispatch that
 // has not acquired a camp yet, and returns it as saved. It sets only the
 // fields a re-dispatch owns: the counter, the status, the old camp and herdr
-// assignment, the dead soldier's transcript, exit code and question.
-func updateRedispatchReset(projectRoot, taskID string, major int, version string) (state.Task, error) {
+// assignment, the dead soldier's transcript, exit code and question (and new
+// profile/harness fields when override.set is true).
+func updateRedispatchReset(projectRoot, taskID string, major int, version string, override redispatchOverride) (state.Task, error) {
 	var reset state.Task
 	_, err := state.Update(projectRoot, taskID, func(task *state.Task) (bool, error) {
 		task.Redispatches++
-		if task.HarnessMajor == 0 {
+		if override.set {
+			task.Profile = override.profile
+			task.Harness = override.harness
+			task.Model = override.model
+			task.Effort = override.effort
+			task.FallbackChain = override.fallbacks
+			task.HarnessMajor = major
+			task.HarnessVersion = version
+			task.HarnessSession = ""
+		} else if task.HarnessMajor == 0 {
 			// A task that recorded no generation (edited by hand) takes the
 			// one installed now; a recorded one is never changed here.
 			task.HarnessMajor = major

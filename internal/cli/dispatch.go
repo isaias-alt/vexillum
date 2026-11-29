@@ -6,10 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/isaias-alt/vexillum/internal/cmdname"
+	"github.com/isaias-alt/vexillum/internal/health"
 	"github.com/isaias-alt/vexillum/internal/herdr"
 	"github.com/isaias-alt/vexillum/internal/models"
+	"github.com/isaias-alt/vexillum/internal/project"
 	"github.com/isaias-alt/vexillum/internal/scaffold"
 	"github.com/isaias-alt/vexillum/internal/soldier"
 	"github.com/isaias-alt/vexillum/internal/state"
@@ -123,20 +126,44 @@ func Dispatch(args []string) int {
 		return 1
 	}
 
-	model, effort, harness, err := resolveProfile(projectDir, vexillumHome, profile, model, effort)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
-		return 1
-	}
-	if err := soldier.ValidateModelEffort(harness, model, effort); err != nil {
-		fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
-		return 1
-	}
-
-	workspaceID, err := harnessPreconditions("dispatch", harness, os.Getenv, exec.LookPath)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
-		return 1
+	var (
+		chosen      models.ProfileChoice
+		remaining   []state.FallbackCandidate
+		workspaceID string
+	)
+	if profile != "" {
+		chain, err := resolveProfileChain(projectDir, vexillumHome, profile, model, effort)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+			return 1
+		}
+		for _, c := range chain {
+			if err := soldier.ValidateModelEffort(c.Harness, c.Model, c.Effort); err != nil {
+				fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+				return 1
+			}
+		}
+		projectRoot, err := project.Root(vexillumHome, projectDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+			return 1
+		}
+		chosen, remaining, workspaceID, err = selectDispatchCandidate(projectRoot, chain, os.Getenv, exec.LookPath, os.Stderr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+			return 1
+		}
+		model, effort = chosen.Model, chosen.Effort
+	} else {
+		if err := soldier.ValidateModelEffort("", model, effort); err != nil {
+			fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+			return 1
+		}
+		workspaceID, err = harnessPreconditions("dispatch", "", os.Getenv, exec.LookPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, cmdname.Name+":", err)
+			return 1
+		}
 	}
 
 	workspaceID, err = backendWorkspace(workspaceID, vexillumHome, projectDir)
@@ -147,7 +174,101 @@ func Dispatch(args []string) int {
 
 	ensureSentinelRunning(vexillumHome, os.Stderr)
 
-	return runDispatch(projectDir, vexillumHome, workspaceID, prompt, kind, model, effort, harness, herdr.Default(), os.Stdout, os.Stderr)
+	return runDispatchWithFallback(projectDir, vexillumHome, workspaceID, prompt, kind, chosen.Profile, model, effort, chosen.Harness, remaining, herdr.Default(), os.Stdout, os.Stderr)
+}
+
+// resolveProfileChain resolves profile and its explicit models.json fallback
+// chain, applying explicit --model/--effort overrides only to the primary
+// candidate so a Claude alias never leaks into a non-Claude fallback.
+func resolveProfileChain(projectDir, vexillumHome, profile, model, effort string) ([]models.ProfileChoice, error) {
+	table, err := models.Load(projectDir, vexillumHome)
+	if err != nil {
+		return nil, err
+	}
+	chain, err := table.ResolveChain(profile)
+	if err != nil {
+		return nil, err
+	}
+	if model != "" {
+		chain[0].Model = model
+	}
+	if effort != "" {
+		chain[0].Effort = effort
+	}
+	return chain, nil
+}
+
+// selectDispatchCandidate deterministically picks the first candidate in chain
+// whose harness preconditions pass and that is not currently in active
+// cooldown. If every precondition-passing candidate is cooling down, it falls
+// back to the first precondition-passing candidate with a warning so the user
+// is never locked out after fixing auth or renewing a subscription.
+func selectDispatchCandidate(
+	projectRoot string,
+	chain []models.ProfileChoice,
+	getenv func(string) string,
+	lookPath func(string) (string, error),
+	stderr io.Writer,
+) (models.ProfileChoice, []state.FallbackCandidate, string, error) {
+	now := time.Now().UTC()
+	var (
+		firstPrecondErr error
+		firstValidIdx   = -1
+		firstValidWS    string
+	)
+	for i, cand := range chain {
+		ws, err := harnessPreconditions("dispatch", cand.Harness, getenv, lookPath)
+		if err != nil {
+			if firstPrecondErr == nil {
+				firstPrecondErr = err
+			}
+			continue
+		}
+		if firstValidIdx < 0 {
+			firstValidIdx = i
+			firstValidWS = ws
+		}
+		if entry, cooling, err := health.ActiveCooldown(projectRoot, cand.Harness, cand.Model, now); err == nil && cooling {
+			continue
+		} else {
+			_ = entry
+		}
+		if i > 0 {
+			fmt.Fprintf(stderr, "%s: failover: skipping unavailable primary profile %q, using %q (%s/%s)\n",
+				cmdname.Name, chain[0].Profile, cand.Profile, normalizedHarnessName(cand.Harness), cand.Model)
+		}
+		return cand, toFallbackCandidates(chain[i+1:]), ws, nil
+	}
+	if firstValidIdx >= 0 {
+		cand := chain[firstValidIdx]
+		fmt.Fprintf(stderr, "%s: warning: every candidate in fallback chain for %q is in cooldown; trying %q (%s/%s)\n",
+			cmdname.Name, chain[0].Profile, cand.Profile, normalizedHarnessName(cand.Harness), cand.Model)
+		return cand, toFallbackCandidates(chain[firstValidIdx+1:]), firstValidWS, nil
+	}
+	return models.ProfileChoice{}, nil, "", firstPrecondErr
+}
+
+func normalizedHarnessName(h string) string {
+	if h == "" {
+		return soldier.HarnessClaude
+	}
+	return h
+}
+
+func toFallbackCandidates(chain []models.ProfileChoice) []state.FallbackCandidate {
+	if len(chain) == 0 {
+		return nil
+	}
+	out := make([]state.FallbackCandidate, 0, len(chain))
+	for _, c := range chain {
+		out = append(out, state.FallbackCandidate{
+			Profile: c.Profile,
+			Harness: normalizedHarnessName(c.Harness),
+			Model:   c.Model,
+			Effort:  c.Effort,
+		})
+	}
+	return out
 }
 
 // resolveProfile fills model and effort from the named profile, leaving any
@@ -225,6 +346,10 @@ func parseDispatchArgs(args []string) (prompt string, kind state.Kind, model, ef
 // profile resolved to ("" means claude); it is recorded on the task as the
 // harness its soldier, and later its re-dispatch and its tribunal, run on.
 func runDispatch(projectDir, vexillumHome, workspaceID, prompt string, kind state.Kind, model, effort, harness string, client herdr.Client, stdout, stderr io.Writer) int {
+	return runDispatchWithFallback(projectDir, vexillumHome, workspaceID, prompt, kind, "", model, effort, harness, nil, client, stdout, stderr)
+}
+
+func runDispatchWithFallback(projectDir, vexillumHome, workspaceID, prompt string, kind state.Kind, profile, model, effort, harness string, fallbacks []state.FallbackCandidate, client herdr.Client, stdout, stderr io.Writer) int {
 	if !scaffold.ProjectInitialized(projectDir) {
 		fmt.Fprintln(stderr, cmdname.Name+": project not initialized, run '"+cmdname.Name+" init' first")
 		return 1
@@ -242,9 +367,11 @@ func runDispatch(projectDir, vexillumHome, workspaceID, prompt string, kind stat
 		fmt.Fprintf(stderr, cmdname.Name+": creating task: %v\n", err)
 		return 1
 	}
+	task.Profile = profile
 	task.Model = model
 	task.Effort = effort
 	task.Harness = harness
+	task.FallbackChain = fallbacks
 	// Detected now and recorded, so everything later that drives this soldier
 	// (re-dispatch, prompt, decide, the tribunal) uses the same generation of
 	// the CLI, whatever is installed by then.
