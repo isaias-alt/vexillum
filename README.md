@@ -1,7 +1,7 @@
 # vexillum
 
 CLI orchestrator for code agents, written in Go. You talk to a commander
-(Claude Code by default, or Pi or OpenCode), and it dispatches soldiers in parallel, each isolated in its
+(Claude Code by default, or Pi, OpenCode or Antigravity), and it dispatches soldiers in parallel, each isolated in its
 own git worktree (camp), returning a PR (mission) or a report (scout). A
 sentinel process watches dispatched soldiers and wakes the commander when
 something needs attention.
@@ -13,20 +13,22 @@ See `AGENTS.md` for how vexillum itself is built.
 Requirements:
 
 - macOS or Linux, amd64 or arm64 (Windows is not supported)
-- Claude Code, installed and logged in (subscription or API key), for the default commander and soldiers; a project whose commander runs in Pi or OpenCode needs that CLI instead
+- Claude Code, installed and logged in (subscription or API key), for the default commander and soldiers; a project whose commander runs in Pi, OpenCode or Antigravity needs that CLI instead
 - [herdr](https://herdr.dev) (`brew install herdr` works)
 - a git repository for your project
 - optional: `gh` (for `vx ship`)
 - optional: [Pi](https://pi.dev), only if a model profile sets `"harness": "pi"` to run its soldiers on Pi instead of Claude Code
 - optional: [OpenCode](https://opencode.ai) (1.x from 1.18.29, or 2.x), only if a model profile sets `"harness": "opencode"`, or to run the commander in OpenCode 2.x (`vx init --commander opencode`, see the [guide](https://vx.lucasco.dev/docs/guides/opencode-commander)); Pi can run the commander too (`vx init --commander pi`, see the [guide](https://vx.lucasco.dev/docs/guides/pi-commander))
+- optional: Google Antigravity CLI (`agy`, verified on 1.5.16), only if a model profile sets `"harness": "agy"` (see the [guide](https://vx.lucasco.dev/docs/guides/using-agy)), or to run the commander in Antigravity (`vx init --commander agy`, see the [guide](https://vx.lucasco.dev/docs/guides/agy-commander))
 - optional: [herdr-core](https://herdr.dev) (`hc`, tested with 0.1.16) and the Herdr desktop app, only to run vexillum from the app (experimental, chosen with `VX_BACKEND=hc` or detected inside an app terminal, see [below](#experimental-run-from-the-herdr-app))
 
-Example `models.json` profiles that run scouts and missions on Pi or OpenCode with free and cheap models are in [Models for other harnesses](https://vx.lucasco.dev/docs/guides/models-for-other-harnesses) and in `docs/examples/`.
+Example `models.json` profiles for Pi, OpenCode, and Antigravity (including `docs/examples/models.agy.json` and optional `"fallback"` chains for deterministic automatic failover when a harness hits quota, billing, or auth limits) are in [Models for other harnesses](https://vx.lucasco.dev/docs/guides/models-for-other-harnesses) and in `docs/examples/`.
 
 `vx doctor` checks that the CLI of each of the project's commander harnesses (Claude Code by default), herdr and git are present, and that the project scaffold is healthy. It does not check that Claude Code is logged in, your OS or architecture, or that you are inside a herdr pane; `vx dispatch` only works inside a herdr pane (an app terminal under `VX_BACKEND=hc`).
 
 > **Warning:** soldiers run Claude Code with `--dangerously-skip-permissions` (or
-> Pi, which has no permission prompts at all, or OpenCode with `--auto`), as
+> Pi, which has no permission prompts at all, OpenCode with `--auto`, or
+> Antigravity with `--dangerously-skip-permissions`), as
 > your OS user, with no container or sandbox. Landing a mission is the approval
 > gate: nothing reaches your project's real history until you approve it. Never
 > dispatch against a repository or machine where reading credentials would be a problem.
@@ -117,6 +119,7 @@ plain JSON, written atomically, and one namespace per project:
     wakes/  forum-inbox/     pending notifications for the commander
     pending/                 the commander's pending decisions
     reports/  pauses/        scout reports and declared soldier pauses
+    harness-health.json      per-harness/model cooldowns for automatic failover
 ```
 
 Do not delete `camps/` or a task file by hand; use `vx strike`. See

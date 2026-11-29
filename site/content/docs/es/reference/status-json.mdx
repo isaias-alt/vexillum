@@ -39,10 +39,14 @@ Sin tareas, `tasks` es `[]`, nunca `null`. Las tareas vienen ordenadas, la actua
 | `pause_seen_at` | hora | cuándo el sentinel vio por primera vez una pausa declarada válida en la tarea idle; se borra cuando la tarea termina. Permite que la nota de un `unconfirmed` diga que existió una pausa y ya no está |
 | `redispatches` | number | cuántas veces se re-despachó la tarea |
 | `model`, `effort` | string | la elección del soldier; vacío significa el default de claude |
-| `harness` | string | el CLI de agente en el que corre el soldier, tomado del perfil del dispatch (`claude`, `pi` u `opencode`); vacío significa `claude`, como en un archivo de tarea escrito antes de este campo |
+| `harness` | string | el CLI de agente en el que corre el soldier, tomado del perfil del dispatch (`claude`, `pi`, `opencode` o `agy`); vacío significa `claude`, como en un archivo de tarea escrito antes de este campo |
 | `harness_major` | number | en una tarea de `opencode`, la serie de OpenCode con la que se despachó (`1` o `2`), detectada con `opencode --version` y conservada por `vx redispatch`; ausente en los demás harnesses |
 | `harness_version` | string | en una tarea de `opencode`, la versión completa encontrada al despachar, como `2.0.32`; ausente en los demás harnesses |
 | `harness_session` | string | en una tarea de `opencode` 2.x con modelo, el id de la sesión de OpenCode creada para su soldier (`ses_...`), que `vx redispatch` reutiliza; ausente en los demás casos |
+| `profile` | string | nombre del perfil de [`models.json`](/es/docs/reference/models-json) elegido al despachar con `--profile`, cuando aplica |
+| `fallback_chain` | array | instantánea de los perfiles de respaldo todavía sin probar del `fallback` del perfil al despachar; cada entrada lleva `profile`, `harness`, `model` y `effort` |
+| `failover_attempts` | array | intentos anteriores que fallaron por indisponibilidad clasificada antes del failover automático; cada entrada lleva `profile`, `harness`, `model`, `effort`, `class`, `summary` y `failed_at` |
+| `failure` | object | presente cuando la tarea falló por una falla clasificada de indisponibilidad del harness; ver [failure](#failure) |
 | `decision` | object | presente una vez que la tarea quedó blocked al menos una vez |
 | `amendments` | array | instrucciones que el general dio después del dispatch, con `vx prompt` y `vx decide` (no `--dismiss`); ver abajo |
 
@@ -71,6 +75,20 @@ Una tarea en `blocked` siempre lleva su pregunta acá, no solo la palabra "block
 | `source` | `vx prompt` o `vx decide` |
 
 Se omite cuando está vacío. Una tarea conserva sus 20 amendments más recientes. `prompt` nunca cambia: [`vx ship`](/es/docs/guides/land-vs-ship) le da a la revisión del tribunal el prompt seguido de los amendments, así que lo que el general pidió después cuenta como pedido. Solo `vx prompt` y `vx decide` los escriben, en el archivo de estado de la tarea, nunca en un archivo del camp.
+
+## failure
+
+| Campo | Notas |
+| --- | --- |
+| `class` | clase determinista de falla: `quota_exhausted`, `rate_limited`, `unpaid_subscription`, `auth_failed`, `startup_failed` o `provider_outage` |
+| `harness` | harness que falló (`claude`, `pi`, `opencode` o `agy`) |
+| `model` | modelo con el que corrió el intento fallido |
+| `summary` | resumen corto del error o banner de terminal detectado |
+| `retryable` | `true` cuando la falla es transitoria o reintentable luego del cooldown |
+| `reset_at` | hora RFC 3339 en que se renueva la cuota o límite, cuando pudo parsearse del error (tope de 7 días para el cooldown) |
+| `detected_at` | hora RFC 3339 en que se detectó la falla |
+
+Se omite en tareas que terminaron bien, que están bloqueadas en una pregunta real o que fallaron sin una causa clasificada. Ver [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted#failed-el-harness-no-estuvo-disponible).
 
 ## Compatibilidad
 

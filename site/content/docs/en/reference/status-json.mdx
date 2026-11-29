@@ -39,10 +39,14 @@ With no tasks, `tasks` is `[]`, never `null`. Tasks are ordered most recently up
 | `pause_seen_at` | time | when the sentinel first saw a valid declared pause on the idle task; cleared when the task settles. It lets an `unconfirmed` note say a pause existed and is gone |
 | `redispatches` | number | how many times the task was re-dispatched |
 | `model`, `effort` | string | the soldier's choice; empty means claude's default |
-| `harness` | string | the agent CLI the soldier runs on, from the dispatch profile (`claude`, `pi` or `opencode`); empty means `claude`, as in a task file written before this field existed |
+| `harness` | string | the agent CLI the soldier runs on, from the dispatch profile (`claude`, `pi`, `opencode` or `agy`); empty means `claude`, as in a task file written before this field existed |
 | `harness_major` | number | for an `opencode` task, the OpenCode series it was dispatched on (`1` or `2`), detected from `opencode --version` and kept by `vx redispatch`; absent for other harnesses |
 | `harness_version` | string | for an `opencode` task, the full version found at dispatch, such as `2.0.32`; absent for other harnesses |
 | `harness_session` | string | for an `opencode` 2.x task with a model, the id of the OpenCode session created for its soldier (`ses_...`), reused by `vx redispatch`; absent otherwise |
+| `profile` | string | the `models.json` profile name selected at dispatch (or set via `vx redispatch --profile`), when any |
+| `fallback_chain` | array | remaining untried fallback candidates (`profile`, `harness`, `model`, `effort`) snapshotted from the profile's `fallback` list so sentinel failover is deterministic and restart-proof |
+| `failover_attempts` | array | prior failed attempts that triggered automatic failover (`profile`, `harness`, `model`, `effort`, `class`, `summary`, `failed_at`) |
+| `failure` | object | present when the task failed with a classified harness unavailability error; see below |
 | `decision` | object | present once the task has blocked at least once |
 | `amendments` | array | instructions the general gave after dispatch, via `vx prompt` and `vx decide` (not `--dismiss`); see below |
 
@@ -71,6 +75,18 @@ A task in `blocked` always carries its question here, not just the word "blocked
 | `source` | `vx prompt` or `vx decide` |
 
 Omitted when empty. A task keeps its 20 most recent amendments. `prompt` never changes: [`vx ship`](/docs/guides/land-vs-ship) gives the tribunal review the prompt followed by the amendments, so what the general asked for later counts as requested. Only `vx prompt` and `vx decide` write them, into the task's state file, never into a file in the camp.
+
+## failure
+
+| Field | Notes |
+| --- | --- |
+| `class` | closed failure class: `quota_exhausted`, `rate_limited`, `unpaid_subscription`, `auth_failed`, `startup_failed`, or `provider_outage` |
+| `harness` | the harness that failed (`claude`, `pi`, `opencode`, or `agy`) |
+| `model` | the model that failed, if any |
+| `summary` | short human-readable summary extracted from the error or terminal screen |
+| `retryable` | `true` when the failure class is retryable after cooldown |
+| `reset_at` | RFC 3339 time parsed from a provider reset banner, when present |
+| `detected_at` | RFC 3339 time when vexillum classified the failure |
 
 ## Compatibility
 

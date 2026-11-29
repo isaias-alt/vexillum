@@ -13,12 +13,12 @@ vexillum soporta macOS y Linux, en amd64 y arm64.
 - un repositorio git para tu proyecto
 - opcional: `gh` (para `vx ship`)
 - opcional: [herdr-core](https://herdr.dev) (`hc`) y la app de escritorio de Herdr, solo para correr vexillum desde la app (experimental, elegido con `VX_BACKEND=hc` o detectado en una terminal de la app, ver [Correr desde la app de Herdr](/es/docs/guides/herdr-app-backend))
-- opcional: [Pi](https://pi.dev) u [OpenCode](https://opencode.ai), para correr en ellos el commander o los soldiers de un perfil de modelo (ver [Pi como commander](/es/docs/guides/pi-commander), [OpenCode como commander](/es/docs/guides/opencode-commander) y [Modelos para otros harnesses](/es/docs/guides/models-for-other-harnesses)); un proyecto cuyo commander no es Claude Code necesita acá su propio CLI
+- opcional: [Pi](https://pi.dev), [OpenCode](https://opencode.ai) o [Antigravity (`agy`)](/es/docs/guides/using-agy), para correr en ellos el commander o los soldiers de un perfil de modelo, incluso encadenados con `fallback` automático (ver [Pi como commander](/es/docs/guides/pi-commander), [OpenCode como commander](/es/docs/guides/opencode-commander), [Antigravity (`agy`) como commander](/es/docs/guides/agy-commander) y [Modelos para otros harnesses](/es/docs/guides/models-for-other-harnesses)); un proyecto cuyo commander no es Claude Code necesita acá su propio CLI
 
 `vx doctor` verifica que estén presentes el CLI de cada harness de commander del proyecto (Claude Code por defecto), herdr y git, y que el scaffold del proyecto esté sano. No verifica que Claude Code tenga la sesión iniciada, tu SO o arquitectura, ni que estés dentro de un pane de herdr; `vx dispatch` solo funciona dentro de un pane de herdr (una terminal de la app con el backend hc).
 
 <Callout type="warn" title="Los soldiers tienen acceso total al host">
-  Un soldier corre con todos los permisos (Claude Code con `--dangerously-skip-permissions`, Pi, que no tiene prompts de permisos, u OpenCode con `--auto`), con tu usuario del sistema, sin contenedor ni sandbox. Aterrizar una mission es la puerta de aprobación: nada llega al historial real de tu proyecto hasta que lo aprobás. Nunca despaches contra un repositorio o una máquina donde leer credenciales sería un problema.
+  Un soldier corre con todos los permisos (Claude Code y Antigravity (`agy`) con `--dangerously-skip-permissions`, Pi, que no tiene prompts de permisos, u OpenCode con `--auto`), con tu usuario del sistema, sin contenedor ni sandbox. Aterrizar una mission es la puerta de aprobación: nada llega al historial real de tu proyecto hasta que lo aprobás. Nunca despaches contra un repositorio o una máquina donde leer credenciales sería un problema.
 </Callout>
 
 ## Instalá el binario
@@ -64,8 +64,8 @@ vexillum no instala sus herramientas; las verifica.
 
 | Herramienta | Para qué | Requerida |
 | --- | --- | --- |
-| [Claude Code](https://claude.com/claude-code) | el commander y los soldiers por defecto | sí, salvo que el commander del proyecto sea Pi u OpenCode |
-| [Pi](https://pi.dev), [OpenCode](https://opencode.ai) | un commander o los soldiers de un perfil de modelo en ese harness | solo para eso |
+| [Claude Code](https://claude.com/claude-code) | el commander y los soldiers por defecto | sí, salvo que el commander del proyecto sea Pi, OpenCode o Antigravity (`agy`) |
+| [Pi](https://pi.dev), [OpenCode](https://opencode.ai), [Antigravity (`agy`)](/es/docs/guides/using-agy) | un commander, los soldiers de un perfil de modelo o una cadena de `fallback` en ese harness | solo para eso |
 | [herdr](https://herdr.dev) | los panes donde corren los soldiers | sí |
 | herdr-core (`hc`) y la app de Herdr | las terminales donde corren los soldiers con el backend hc | solo para el [backend experimental](/es/docs/guides/herdr-app-backend) |
 | `gh` (GitHub CLI) | `vx ship`, y aterrizar un PR enviado | solo para eso |

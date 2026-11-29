@@ -29,12 +29,12 @@ const (
 
 	// Default cooldown windows when a failure message carries no explicit reset
 	// timestamp.
-	DefaultRateLimitCooldown   = 2 * time.Minute
-	DefaultOutageCooldown      = 2 * time.Minute
-	DefaultStartupCooldown     = 15 * time.Minute
-	DefaultQuotaCooldown       = 30 * time.Minute
-	DefaultAuthCooldown        = 1 * time.Hour
-	DefaultUnpaidSubCooldown   = 6 * time.Hour
+	DefaultRateLimitCooldown = 2 * time.Minute
+	DefaultOutageCooldown    = 2 * time.Minute
+	DefaultStartupCooldown   = 15 * time.Minute
+	DefaultQuotaCooldown     = 30 * time.Minute
+	DefaultAuthCooldown      = 1 * time.Hour
+	DefaultUnpaidSubCooldown = 6 * time.Hour
 
 	// MaxResetCooldown caps parsed ResetAt timestamps so a malformed or distant
 	// reset banner can never lock out a harness indefinitely.

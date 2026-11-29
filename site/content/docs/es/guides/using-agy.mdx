@@ -1,0 +1,106 @@
+---
+title: Usar Antigravity (agy)
+description: Corré los soldiers de un perfil de modelo en Google Antigravity CLI (agy) en lugar de Claude Code, con modelos Gemini y cadenas de fallback.
+---
+
+<Callout type="info" title="Con el backend hc">
+  `herdr integration install antigravity-cli` es una integración de la TUI de herdr. Con el backend experimental de la app de Herdr (`hc`), vexillum reconoce las terminales de Antigravity bajo `"agy"`, `"antigravity"` y `"antigravity-cli"`. Mirá [Correr desde la app de Herdr](/es/docs/guides/herdr-app-backend) para los requisitos y límites del backend `hc`.
+</Callout>
+
+Un perfil de modelo puede nombrar un **harness**, el CLI de agente en el que corren sus soldiers. Con `"harness": "agy"` los soldiers de ese perfil corren en Google Antigravity CLI (`agy`), el cuarto harness soportado junto a Claude Code, [Pi](/es/docs/guides/using-pi) y [OpenCode](/es/docs/guides/using-opencode). El commander sigue en Claude Code salvo que elijas otra cosa (mirá [Antigravity (`agy`) como commander](/es/docs/guides/agy-commander)), y una tarea conserva su harness a través de `vx redispatch` (salvo que cambies de perfil con `--profile`), `vx prompt`, `vx decide`, `vx land` y `vx strike`.
+
+Esta página describe lo que se verificó contra **`agy` 1.5.16** y `herdr` 0.9.5. A diferencia de OpenCode, `agy` tiene una sola generación 1.x y acepta `--model` y `--effort` directo tanto en sesiones interactivas como en modo print (`-p`). Para ejemplos con modelos actualizados y cadenas de fallback entre harnesses, mirá [Modelos para otros harnesses](/es/docs/guides/models-for-other-harnesses).
+
+<Callout type="warn" title="Autenticación con OAuth de consumidor y acceso al host">
+  Google advierte que la orquestación de terceros sobre un login OAuth de consumidor no está soportada y puede poner en riesgo la cuenta. `vx doctor` revisa tu postura de auth y muestra una advertencia no bloqueante si no detecta `GEMINI_API_KEY` con `"modelProvider": "gemini"` en `~/.gemini/antigravity-cli/settings.json` ni GCP ADC (`AGY_ADC_AUTH=true`). Preferí `GEMINI_API_KEY` o GCP ADC para orquestar soldiers. Además, igual que Claude Code, Pi y OpenCode en vexillum, un soldier de `agy` corre con acceso total al host bajo tu usuario del sistema, sin sandbox: aterrizar con `vx land` es el punto de aprobación.
+</Callout>
+
+## Prepararlo
+
+1. Instalá Antigravity CLI (`agy`) y configurá tus credenciales (`GEMINI_API_KEY` con `"modelProvider": "gemini"`, o `AGY_ADC_AUTH=true`). Corré `agy models` para ver los slugs exactos que tu cuenta y proveedor exponen.
+2. Instalá la integración de herdr para Antigravity, así herdr lee el estado de un soldier (`working`, `idle`, `blocked`) directamente desde `agy` en lugar de leer la pantalla:
+
+   ```bash
+   herdr integration install antigravity-cli
+   ```
+
+3. Corré `vx doctor`. Cuando un perfil usa `agy`, `agy` está en tu `PATH` o `agy` es commander del proyecto, `doctor` informa:
+   - el binario (`Antigravity (agy)`) y su versión (`Antigravity version`, mediante `agy --version`, esperada en la serie `1.x`);
+   - el estado de la integración de herdr (`herdr integration for agy`, consultando `herdr integration status` para `antigravity-cli`, solo en la TUI de herdr);
+   - la postura de autenticación (`Antigravity auth`), que advierte sin bloquear si parece estar usando OAuth de consumidor.
+
+   Si ningún perfil usa `agy`, no está configurado como commander y el binario no está en el `PATH`, `vx doctor` no muestra ninguna de estas líneas.
+
+## Agregar un perfil
+
+Agregá un perfil con `"harness": "agy"` a `.vexillum/models.json` (o al global `~/.vexillum/models.json`):
+
+```json
+{
+  "profiles": {
+    "agy-scout": {
+      "model": "gemini-4-neon-low",
+      "effort": "low",
+      "when": "Scout whose question reduces to verifiable facts, run on Antigravity CLI.",
+      "harness": "agy"
+    },
+    "agy-mission": {
+      "model": "gemini-4-neon-high",
+      "effort": "high",
+      "when": "Mission run on Antigravity CLI with Gemini 4 Neon.",
+      "harness": "agy"
+    }
+  }
+}
+```
+
+```bash
+vx dispatch "which flags does the build script accept?" --kind scout --profile agy-scout
+```
+
+En un perfil de `agy` los dos campos significan:
+
+| Campo | Valor | Se le pasa a `agy` como |
+| --- | --- | --- |
+| `model` | un slug de `agy models` sin espacios, como `gemini-4-neon-high` o `gemini-3.8-flash-low` | `--model <slug>` |
+| `effort` | `low`, `medium`, `high`, `xhigh` o `max` | `--effort <level>` |
+
+vexillum valida `model` solo por **forma** (sin espacios ni guion inicial), porque el catálogo real depende de tu plan, modo de auth o gateway; si un slug no existe en tu cuenta, `agy` lo informa al arrancar. Para `effort` exige uno de los cinco niveles soportados.
+
+También podés encadenar un perfil `agy` como respaldo automático de otro harness (por ejemplo Claude Code u OpenCode) mediante el campo opcional `fallback` de [`models.json`](/es/docs/reference/models-json). Ver [Cadenas de fallback entre harnesses](/es/docs/guides/models-for-other-harnesses#cadenas-de-fallback-entre-harnesses).
+
+## Qué cambia respecto de un soldier de Claude Code
+
+| Tema | Soldier de Claude Code | Soldier de Antigravity (`agy`) |
+| --- | --- | --- |
+| Permisos | `--dangerously-skip-permissions` | `--dangerously-skip-permissions`, con el mismo acceso total al host; aterrizar sigue siendo el control. |
+| Confianza del proyecto | vexillum descarta el diálogo de confianza de Claude | vexillum acepta automáticamente el diálogo de Workspace Trust ("do you trust the contents of this project") en cada camp nuevo pulsando Enter. |
+| Modelo y effort | `--model` y `--effort` | `--model <slug>` y `--effort <low\|medium\|high\|xhigh\|max>`, omitidos si están vacíos. |
+| Agente en herdr | `claude` | `herdr` agent kind `"agy"` (y en el backend `hc` se reconocen `"agy"`, `"antigravity"` y `"antigravity-cli"`). |
+| Reglas | `CLAUDE.md`, que importa `AGENTS.md` | `agy` lee `AGENTS.md`. El bloque de vexillum tiene que estar en `AGENTS.md`. |
+| Skills | `.claude/skills` del proyecto | ninguna. En esta versión los soldiers de `agy` no usan skills. |
+| Preguntas | el selector modal de preguntas de Claude | texto libre (`needs-decision:`); no usa el selector modal de Claude. Ver abajo. |
+| `vx ship` | el reviewer y el fixer del tribunal corren `claude -p` | corren `agy -p <prompt> --output-format json --dangerously-skip-permissions --disable-slash-commands`, con `--model` y `--effort` de la mission; vexillum parsea los sobres JSON `SUCCESS`/`ERROR` y las líneas de respaldo `AGY_ERROR:`. |
+
+## Soldiers bloqueados
+
+Los soldiers de `agy` no usan el selector modal de preguntas de Claude Code. Cuando un soldier de `agy` necesita una decisión, termina su turno con una línea `needs-decision:` y la tarea queda en `blocked`. Respondés como texto plano con `vx decide`:
+
+```bash
+vx status
+vx decide <task-id> "Use the existing helper"
+```
+
+Escribí la respuesta misma, no un número de opción. `--dismiss` funciona igual que en cualquier otro harness. Ver [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted).
+
+## Verificación en vivo
+
+El registro del harness, la validación de modelo/effort, el armado de comandos one-shot (`agy -p --output-format json`), los chequeos de `vx doctor` y el despertar del commander están cubiertos por tests unitarios y golden contra `agy 1.5.16` y `herdr 0.9.5`. Para una checklist paso a paso con la que verificar una instalación real de `agy` en una máquina aislada, mirá `docs/verification/agy-soldier-checklist.md` en el repositorio.
+
+## Relacionado
+
+- [models.json](/es/docs/reference/models-json)
+- [Modelos para otros harnesses](/es/docs/guides/models-for-other-harnesses)
+- [`vx dispatch`](/es/docs/reference/cli/dispatch), [`vx decide`](/es/docs/reference/cli/decide) y [`vx doctor`](/es/docs/reference/cli/doctor)
+- [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted)
+- [Antigravity (`agy`) como commander](/es/docs/guides/agy-commander)

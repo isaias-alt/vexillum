@@ -85,6 +85,7 @@ Estado a nivel de máquina, compartido por todos los proyectos. Nada de esto se 
     reports/<agent>-<id>.md            el reporte final de un scout
     pauses/<agent>.md                  una pausa declarada por un soldier
     commanders.json  commanders.lock   el registro de commanders y su lock
+    harness-health.json  harness-health.lock   cooldowns por harness/modelo y su lock
 ```
 
 | Ruta | Guarda | ¿Seguro borrar? |
@@ -107,6 +108,7 @@ Estado a nivel de máquina, compartido por todos los proyectos. Nada de esto se 
 | `projects/<repo>-<hash>/pending/<id>.json` | una decisión pendiente del commander, ver [`vx pending`](/es/docs/reference/cli/pending) | Sí, si ya no necesitás esa decisión registrada |
 | `projects/<repo>-<hash>/reports/<agent>-<id>.md` | el reporte final de un scout (lo escribe el scout, no el binario) | Sí, una vez que lo leíste |
 | `projects/<repo>-<hash>/pauses/<agent>.md` | una pausa declarada por un soldier (la escribe el soldier) | Sí. Sin ella, un soldier inactivo vuelve a tratarse como no confirmado |
-| `projects/<repo>-<hash>/commanders.json` | el registro de commanders: por harness (`claude`, `pi`, `opencode`), el pane de herdr del commander que corrió por última vez `vx dispatch` o `vx forum` en el proyecto, leído de `HERDR_PANE_ID` (o de `HC_TERMINAL_ID` con el backend hc). Un pane que herdr ya no reporta como el mismo harness trabajando en el proyecto se trata como ausente, y el pane se busca de nuevo por directorio. Ver [Forum](/es/docs/guides/forum#el-listener-y-el-inbox). `commanders.lock` solo serializa a quienes escriben | Sí. Se reescribe la próxima vez que un commander corra uno de esos comandos; hasta entonces el forum no muestra commander para uno que no tiene un Stop hook vivo |
+| `projects/<repo>-<hash>/commanders.json` | el registro de commanders: por harness (`claude`, `pi`, `opencode`, `agy`), el pane de herdr del commander que corrió por última vez `vx dispatch` o `vx forum` en el proyecto, leído de `HERDR_PANE_ID` (o de `HC_TERMINAL_ID` con el backend hc). Un pane que herdr ya no reporta como el mismo harness trabajando en el proyecto se trata como ausente, y el pane se busca de nuevo por directorio. Ver [Forum](/es/docs/guides/forum#el-listener-y-el-inbox). `commanders.lock` solo serializa a quienes escriben | Sí. Se reescribe la próxima vez que un commander corra uno de esos comandos; hasta entonces el forum no muestra commander para uno que no tiene un Stop hook vivo |
+| `projects/<repo>-<hash>/harness-health.json`, `harness-health.lock` | cooldowns activos de indisponibilidad por proyecto (escritura atómica con `flock` mediante `harness-health.lock`): `auth_failed` y `unpaid_subscription` ponen en cooldown al harness entero; `quota_exhausted`, `rate_limited`, `provider_outage` y `startup_failed` ponen en cooldown al par harness + modelo, respetando el `reset_at` parseado con tope de 7 días. Ver [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted#failed-el-harness-no-estuvo-disponible) | Sí. Borrar `harness-health.json` limpia todos los cooldowns activos del proyecto (útil después de renovar una cuota o arreglar la auth) |
 
 Cada archivo JSON se escribe primero a un archivo temporal `*.tmp` y se renombra a su lugar. Un crash puede dejar un `*.tmp` suelto; es seguro borrarlo.

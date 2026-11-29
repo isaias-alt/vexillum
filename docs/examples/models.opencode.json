@@ -2,17 +2,17 @@
   "profiles": {
     "scout-facts": {
       "harness": "opencode",
-      "model": "opencode/glm-5.3-flash-free",
+      "model": "opencode/deepseek-v4.1-flash-free",
       "effort": "low"
     },
     "scout-judgment": {
       "harness": "opencode",
-      "model": "opencode/deepseek-v4.1-flash-free",
+      "model": "opencode/mimo-v2.6-flash-free",
       "effort": "medium"
     },
     "mission-big": {
       "harness": "opencode",
-      "model": "opencode/deepseek-v4-pro",
+      "model": "opencode/big-pickle",
       "effort": "high"
     }
   }

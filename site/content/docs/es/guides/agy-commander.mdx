@@ -1,0 +1,76 @@
+---
+title: Antigravity (agy) como commander
+description: Hablale al commander en Google Antigravity CLI (agy) en lugar de Claude Code, y cómo el sentinel lo despierta cuando queda idle.
+---
+
+El commander puede correr en Google Antigravity CLI (`agy`) en lugar de Claude Code, o junto a él: `vx init --commander agy` registra a `agy` como uno de los harnesses de commander del proyecto (`--commander` se puede repetir, y Claude Code es el default). Los soldiers conservan su propio harness, elegido por perfil de modelo, sea cual sea la herramienta en la que corre el commander. Para los soldiers, mirá [Usar Antigravity (`agy`)](/es/docs/guides/using-agy).
+
+Esta página describe lo que se verificó contra **`agy` 1.5.16** y `herdr` 0.9.5.
+
+<Callout type="warn" title="Auth de consumidor y verificación en vivo">
+  Google indica que la orquestación de terceros con OAuth de consumidor no está soportada y puede arriesgar la cuenta; `vx doctor` muestra una advertencia no bloqueante cuando no detecta `GEMINI_API_KEY` con `"modelProvider": "gemini"` ni GCP ADC (`AGY_ADC_AUTH=true`). Además, la entrega por push del sentinel a un commander `agy` idle está cubierta por tests unitarios, mientras que la verificación en vivo con una sesión real está listada en `docs/verification/agy-soldier-checklist.md` en el repositorio.
+</Callout>
+
+## Prepararlo
+
+1. Instalá `agy` y la integración de herdr para Antigravity, que le permite a herdr informar el estado del commander (`working`, `idle`, `done`, `blocked`):
+
+   ```bash
+   herdr integration install antigravity-cli
+   ```
+
+2. En el proyecto, corré:
+
+   ```bash
+   vx init --commander agy
+   ```
+
+   Esto escribe el bloque de vexillum en `AGENTS.md` **incluso si ya existe un `CLAUDE.md`** (crea `AGENTS.md` si no había uno) e instala las skills en `.claude/skills/`. **No escribe nada en `.claude/settings.json`** salvo que `claude` también sea uno de los commanders del proyecto.
+
+3. Abrí `agy` en el directorio del proyecto, dentro de un pane de herdr, y hablale. La primera vez que ese commander corre `vx dispatch` o `vx forum open` (cualquier comando de commander), vexillum registra su pane en `commanders.json`, para que el sentinel sepa adónde empujar los wakes. Mirá [Forum](/es/docs/guides/forum#el-listener-y-el-inbox) y [Archivos](/es/docs/reference/files).
+4. Corré `vx doctor` desde el proyecto. Para un commander `agy`, el binario `agy` pasa a ser requerido y se suman las líneas descriptas en [Qué revisa `vx doctor`](#qué-revisa-vx-doctor).
+
+## Cómo lo despierta el sentinel
+
+El commander de Claude Code se despierta desde adentro con un hook `Stop` asíncrono que corre `vx sentinel await`. En `agy`, el hook `Stop` es **solo síncrono**, así que no puede sostener un `vx sentinel await` de larga duración en segundo plano.
+
+Por eso el [sentinel](/es/docs/concepts/sentinel) empuja los wakes desde afuera. Después de registrar un wake para un proyecto que tiene un **commander `agy` registrado y vivo y ningún `vx sentinel await` vivo**, el sentinel:
+
+1. consulta en herdr el estado del pane registrado del commander;
+2. si el pane está `idle` o `done`, entrega el texto del wake mediante `herdr agent prompt`;
+3. si el pane está `working` o `blocked`, lo deja en paz: el wake queda en disco y se reintenta en la pasada siguiente (más o menos cada 5 segundos) hasta que el commander quede idle.
+
+Valen las mismas reglas de entrega que en cualquier otro harness: cada wake se entrega una sola vez, se descarta cuando ya no es noticia (la tarea cambió, se hizo strike, se aterrizó la mission o el feedback de forum ya se confirmó), y nunca se pierde si el commander todavía no se registró o está ocupado.
+
+### La salvedad del borrador sin enviar
+
+Igual que en el fallback de OpenCode, `herdr agent prompt` escribe el texto del wake en el editor del TUI y lo envía. Si estabas escribiendo un borrador sin enviar justo cuando el commander estaba `idle` y llegó un wake, el texto del wake puede quedar pegado a tu borrador. Mientras el commander está `working` o `blocked`, el sentinel nunca escribe en su pane.
+
+Si en el mismo proyecto hay además un commander de Claude Code o Pi con un `vx sentinel await` vivo, ese `await` reclama el wake y el sentinel no empuja nada al commander `agy`. Mantené un solo commander por proyecto; ver [Dos commanders en un proyecto](/es/docs/concepts/sentinel#dos-commanders-en-un-proyecto).
+
+## Dónde van las reglas
+
+`agy` lee `AGENTS.md`. Por eso `vx init --commander agy` coloca siempre el bloque de vexillum en `AGENTS.md`, incluso cuando el proyecto ya tiene un `CLAUDE.md`. Las skills se instalan en `.claude/skills/`, y `.claude/settings.json` no se toca si `claude` no es commander.
+
+Si el proyecto ya tenía el bloque de vexillum en `CLAUDE.md`, `vx doctor` lo advierte en la línea `Antigravity reads the vexillum block`. Borrá el bloque de `CLAUDE.md` y corré `vx init` de nuevo para ubicarlo en `AGENTS.md`.
+
+## Qué revisa `vx doctor`
+
+Para un proyecto cuyos commanders incluyen `agy`, `vx doctor` exige el binario `agy` y reporta estas líneas:
+
+| Línea | Qué significa |
+| --- | --- |
+| `Antigravity (agy)` | el binario `agy` está en el `PATH`; requerido cuando `agy` es commander. |
+| `Antigravity version` | salida de `agy --version`; advierte si no pertenece a la serie `1.x` verificada (`1.5.16`). |
+| `herdr integration for agy` | estado de `herdr integration status` para `antigravity-cli` (solo en la TUI de herdr); advierte si falta o está desactualizada. |
+| `Antigravity auth` | chequeo no bloqueante: `[ok]` con `AGY_ADC_AUTH=true` o con `GEMINI_API_KEY` y `"modelProvider": "gemini"` en `~/.gemini/antigravity-cli/settings.json`; `[warn]` si parece usar OAuth de consumidor. |
+| `Antigravity commander registered` | el registro `commanders.json` tiene un pane vivo corriendo `agy` en este proyecto. Si todavía no corrió `vx dispatch` ni `vx forum open`, no es un fallo; si el pane registrado ya no existe, advierte. |
+| `Antigravity reads the vexillum block` | comprueba que el bloque de vexillum viva en `AGENTS.md` y no quede oculto en `CLAUDE.md`. |
+
+## Relacionado
+
+- [Usar Antigravity (`agy`)](/es/docs/guides/using-agy), para soldiers
+- [Sentinel](/es/docs/concepts/sentinel)
+- [Forum](/es/docs/guides/forum)
+- [Archivos](/es/docs/reference/files)
+- [`vx init`](/es/docs/reference/cli/init), [`vx doctor`](/es/docs/reference/cli/doctor) y [`vx sentinel`](/es/docs/reference/cli/sentinel)

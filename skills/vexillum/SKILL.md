@@ -36,7 +36,7 @@ Read the file that matches the moment, in addition to this one:
 
 | Moment | Read |
 | --- | --- |
-| A sentinel notice arrives (done, blocked, interrupted or unconfirmed), or a finished soldier needs a follow-up prompt | [sentinel.md](sentinel.md) |
+| A sentinel notice arrives (done, blocked, failed, interrupted or unconfirmed), or a finished soldier needs a follow-up prompt | [sentinel.md](sentinel.md) |
 | A mission finished, or the general wants one merged locally (check `vx yolo status` first) | [landing.md](landing.md) |
 | The general wants a real, validated GitHub PR | [shipping.md](shipping.md) |
 
@@ -116,7 +116,7 @@ is bad news: report it plainly, no commander flavor.
 ## Choosing a model and effort
 
 Every dispatch needs a model and an effort, passed straight to the soldier's
-harness CLI (`claude` unless the profile selects another). They come from a table of named profiles, not from
+harness CLI (`claude` unless the profile selects `pi`, `opencode`, or `agy`). They come from a table of named profiles, not from
 this text:
 
 1. Run `vx models`. It prints every profile with its model, effort and a `when`
@@ -148,8 +148,12 @@ Judgment notes that the `when` lines cannot carry:
 
 The table lives in `.vexillum/models.json` (per project) over an optional
 `~/.vexillum/models.json` (global base), over the defaults built into the
-binary. The general edits values there; you do not. Profile names, `when` text
-and the schema are in that file, not here.
+binary. The general edits values there; you do not. Profile names, `when` text,
+optional `"fallback"` chains (for automatic failover across harnesses when one
+hits quota, billing, auth, or rate-limit unavailability, tracked in
+`harness-health.json`), and the schema are in that file, not here. If a task
+settles as `failed` with no healthy fallback left, you can switch it to another
+profile with `vx redispatch <task-id> --profile <name>`.
 
 ## Striking a camp
 

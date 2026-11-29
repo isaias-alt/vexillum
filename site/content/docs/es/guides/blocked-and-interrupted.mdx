@@ -1,6 +1,6 @@
 ---
 title: Blocked e interrupted
-description: Qué hacer cuando un soldier hace una pregunta, o desaparece.
+description: Qué hacer cuando un soldier hace una pregunta, desaparece o falla por indisponibilidad del harness, y cómo actúa el fallback automático.
 ---
 
 ## Blocked: el soldier preguntó algo
@@ -17,6 +17,8 @@ vx decide <task-id> "Use the existing helper"
 Un soldier de Pi no tiene selector de preguntas. Pregunta con una herramienta `ask_user` que vexillum le da, y tu respuesta (el texto exacto de una opción o su número, o cualquier texto) se escribe en el archivo que esa herramienta espera; no se teclea nada en su pane. Cuando preguntó con una línea `needs-decision:` común, la respuesta se escribe como texto: escribí la respuesta misma, no un número de opción. Ver [Usar Pi](/es/docs/guides/using-pi).
 
 Un soldier de OpenCode se responde con pulsaciones de tecla en las pantallas que vexillum reconoce (un prompt de permiso, un formulario de preguntas) y como texto en las demás; `always allow` nunca se elige por vos. Ver [Usar OpenCode](/es/docs/guides/using-opencode).
+
+Un soldier de Antigravity (`agy`) tampoco usa el selector modal de preguntas de Claude Code: pregunta con una línea `needs-decision:` y `vx decide` entrega tu respuesta como texto plano. Ver [Usar Antigravity (`agy`)](/es/docs/guides/using-agy).
 
 Solo una tarea `blocked` puede responderse. Si su pane en realidad ya no está, `decide` la marca `interrupted` y se niega.
 
@@ -45,9 +47,36 @@ Después, solo si querés rehacer la tarea:
 
 ```bash
 vx redispatch <task-id>
+vx redispatch <task-id> --profile <name>   # opcional: cambia de perfil, harness y modelo
 ```
 
-Esto es re-dispatch, **no reanudación**. Descarta el camp viejo (cambios sin commitear y commits sin aterrizar incluidos), crea uno nuevo y relanza el prompt original. No se recupera nada del trabajo parcial ni de la sesión del soldier muerto. Como es destructivo, el commander te cuenta lo que encontró en el camp y pregunta antes de correrlo. Solo las tareas `interrupted` pueden re-despacharse. Redispatch no toca el navegador: si un soldier manejó tu navegador (por ejemplo con una extensión de Chrome), las pestañas que abrió se quedan ahí hasta que las cierres.
+Esto es re-dispatch, **no reanudación**. Descarta el camp viejo (cambios sin commitear y commits sin aterrizar incluidos), crea uno nuevo y relanza el prompt original. No se recupera nada del trabajo parcial ni de la sesión del soldier muerto. Como es destructivo, el commander te cuenta lo que encontró en el camp y pregunta antes de correrlo. Solo las tareas `interrupted` o `failed` pueden re-despacharse. Pasar `--profile <name>` permite cambiar limpiamente de harness y modelo al relanzar (limpiando la sesión anterior y cualquier registro `failure`). Redispatch no toca el navegador: si un soldier manejó tu navegador (por ejemplo con una extensión de Chrome), las pestañas que abrió se quedan ahí hasta que las cierres.
+
+## Failed: el harness no estuvo disponible
+
+`failed` significa que la tarea terminó sin éxito, por ejemplo porque el harness no pudo correr por falta de cuota, límite de tasa, suscripción impaga, error de autenticación, fallo de arranque o caída del proveedor. vexillum clasifica esas causas de forma determinista en seis clases (`quota_exhausted`, `rate_limited`, `unpaid_subscription`, `auth_failed`, `startup_failed` y `provider_outage`) y guarda el detalle en el campo `failure` de `vx status --json` (ver [`status --json`](/es/docs/reference/status-json#failure)).
+
+Cuando detecta una de esas fallas, vexillum registra un **cooldown** en `~/.vexillum/projects/<repo>-<hash>/harness-health.json` (con escritura atómica y lock en `harness-health.lock`):
+
+- `auth_failed` y `unpaid_subscription` ponen en cooldown al **harness** entero;
+- `quota_exhausted`, `rate_limited`, `provider_outage` y `startup_failed` ponen en cooldown al par **harness + modelo**, respetando el `reset_at` parseado del error cuando existe (con tope de 7 días).
+
+Podés borrar `harness-health.json` sin riesgo en cualquier momento para limpiar los cooldowns (por ejemplo después de renovar una suscripción o arreglar las credenciales).
+
+### Fallback automático y pérdida cero
+
+Si el perfil con el que despachaste declara una lista `"fallback"` en [`models.json`](/es/docs/reference/models-json):
+
+- En `vx dispatch`, vexillum saltea automáticamente los perfiles en cooldown activo o sin binario en el `PATH`, y recorre la cadena si el arranque falla por indisponibilidad clasificada.
+- En el [sentinel](/es/docs/concepts/sentinel), si un soldier ya en marcha choca contra una falla clasificada de indisponibilidad (incluidas las pantallas de cuota de OpenCode 2.x), tiene perfiles sanos sin probar en `fallback_chain` **y** el camp pasa la verificación fail-closed de pérdida cero (sin commits por delante de su base, sin reporte de scout y sin cambios sin commitear), el sentinel guarda el cooldown, cierra el pane caído y relanza la tarea determinísticamente en el siguiente perfil sano reutilizando el mismo camp.
+
+Si no hay cadena `fallback`, si se agotaron los perfiles sanos, o si el camp ya tiene trabajo parcial, el sentinel nunca descarta nada: asienta la tarea como `failed` con su `failure` y despierta al commander. Revisá el camp (`git log` y `git status`), aterrizá lo que sirva si corresponde, y después relanzá en otro perfil con:
+
+```bash
+vx redispatch <task-id> --profile <name>
+```
+
+Si preferís abandonarla, devolvé el camp con `vx strike <task-id>`.
 
 ## Unconfirmed: idle sin prueba
 

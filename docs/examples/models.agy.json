@@ -1,0 +1,27 @@
+{
+  "profiles": {
+    "scout-facts": {
+      "harness": "agy",
+      "model": "gemini-3.8-flash-low",
+      "effort": "low",
+      "fallback": ["scout-facts-opencode"]
+    },
+    "scout-judgment": {
+      "harness": "agy",
+      "model": "gemini-4-carbon-medium",
+      "effort": "medium",
+      "fallback": ["scout-facts-opencode"]
+    },
+    "mission-big": {
+      "harness": "agy",
+      "model": "gemini-4-neon-high",
+      "effort": "high"
+    },
+    "scout-facts-opencode": {
+      "harness": "opencode",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "effort": "low",
+      "when": "Fallback scout on OpenCode when Antigravity quota or auth is unavailable."
+    }
+  }
+}

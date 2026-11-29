@@ -35,10 +35,10 @@ The file is JSON, in English:
 | Field | Meaning |
 | --- | --- |
 | `profiles.<name>` | A named profile. The name has no whitespace and is not `default`. |
-| `profiles.<name>.model` | The model passed to the harness. On `claude`: `haiku`, `sonnet`, `opus` or `fable`, or a full model id such as `claude-sonnet-5-5`, passed as is to `claude --model`. A full id is checked for shape only (lowercase letters, digits and dashes, starting with `claude-`), because the set of ids keeps growing. On `pi`: a `provider/id` such as `anthropic/claude-sonnet-5`, passed as `--model`. On `opencode`: a `provider/model` with an optional `#variant`, such as `opencode/glm-5.3-flash-free` or `anthropic/claude-sonnet-5#high`. On `agy`: a model slug such as `gemini-4-neon-high` or `claude-sonnet-5-5-medium` (`agy models` lists available slugs). |
+| `profiles.<name>.model` | The model passed to the harness. On `claude`: `haiku`, `sonnet`, `opus` or `fable`, or a full model id such as `claude-sonnet-5-5`, passed as is to `claude --model`. A full id is checked for shape only (lowercase letters, digits and dashes, starting with `claude-`), because the set of ids keeps growing. On `pi`: a `provider/id` such as `anthropic/claude-sonnet-5`, passed as `--model`. On `opencode`: a `provider/model` with an optional `#variant`, such as `opencode/deepseek-v4.1-flash-free` or `anthropic/claude-sonnet-5#high`. On `agy`: a model slug such as `gemini-4-neon-high` or `gemini-3.8-flash-low` (`agy models` lists available slugs). |
 | `profiles.<name>.effort` | The effort passed to the harness. On `claude`: `low`, `medium`, `high`, `xhigh` or `max`. On `pi`: a thinking level, `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, passed as `--thinking` (Pi clamps it to what the model supports). On `opencode`: any plain label, which is recorded on the task and never passed to OpenCode; the variant comes only from the model string. On `agy`: `low`, `medium`, `high`, `xhigh` or `max`, passed as `--effort`. |
 | `profiles.<name>.when` | Free text that tells the commander when the profile applies. It must not be empty. |
-| `profiles.<name>.harness` | Optional. The agent CLI the profile's soldiers run on. `claude` (Claude Code) is the default when the field is absent. `pi` runs the profile's soldiers on the [Pi](/docs/guides/using-pi) coding agent. `opencode` runs them on [OpenCode](/docs/guides/using-opencode), 1.x or 2.x. `agy` runs them on Google Antigravity CLI (`agy`). Any other name is an error that names the file and the field. |
+| `profiles.<name>.harness` | Optional. The agent CLI the profile's soldiers run on. `claude` (Claude Code) is the default when the field is absent. `pi` runs the profile's soldiers on the [Pi](/docs/guides/using-pi) coding agent. `opencode` runs them on [OpenCode](/docs/guides/using-opencode), 1.x or 2.x. `agy` runs them on [Google Antigravity CLI (`agy`)](/docs/guides/using-agy). Any other name is an error that names the file and the field. |
 | `profiles.<name>.fallback` | Optional. An ordered array of other profile names tried deterministically when this profile's harness is unavailable (quota exhausted, unpaid subscription, auth failure, rate limit, or missing binary). Targets must exist, cannot be `default`, and cannot form a cycle. |
 | `default.model`, `default.effort` | The fallback when no profile fits. Same valid values. |
 
@@ -134,7 +134,7 @@ A profile that runs on OpenCode names a `provider/model` (with an optional `#var
 {
   "profiles": {
     "opencode-scout": {
-      "model": "opencode/glm-5.3-flash-free",
+      "model": "opencode/deepseek-v4.1-flash-free",
       "effort": "low",
       "when": "Scout whose question reduces to verifiable facts, run on a free zero-retention model.",
       "harness": "opencode"
@@ -147,7 +147,7 @@ The effort is only recorded, because variant names differ per model; write a var
 
 ## A profile on Antigravity (`agy`) and automatic fallback chains
 
-A profile that runs on `agy` names a slug from `agy models`, an effort (`low` to `max`), and `"harness": "agy"`. Any profile can also declare an explicit `fallback` array of other profiles: when the primary harness hits quota exhaustion, an unpaid subscription, an auth failure, or is missing on `PATH`, vexillum records a cooldown in `harness-health.json` and deterministically relaunches on the next healthy profile in the chain (never discarding a camp that already has commits, a report, or uncommitted edits):
+A profile that runs on [Antigravity (`agy`)](/docs/guides/using-agy) names a slug from `agy models`, an effort (`low` to `max`), and `"harness": "agy"`. Any profile can also declare an explicit `fallback` array of other profiles (targets must exist, cannot be `default`, and cannot contain duplicates or cycles): when the primary harness hits quota exhaustion, an unpaid subscription, an auth failure, a rate limit, an outage, or is missing on `PATH`, vexillum records a cooldown in `harness-health.json` and deterministically relaunches on the next healthy profile in the chain (never discarding a camp that already has commits, a report, or uncommitted edits). See [Using Antigravity (agy)](/docs/guides/using-agy) and [Models for other harnesses](/docs/guides/models-for-other-harnesses).
 
 ```json
 {

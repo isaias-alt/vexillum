@@ -9,7 +9,7 @@ Por distribución, no por preferencia. Un binario estático de Go se instala con
 
 ## ¿En qué agentes puede correr un soldier?
 
-En Claude Code, que es el default, en [Pi](/es/docs/guides/using-pi) y en [OpenCode](/es/docs/guides/using-opencode), que se eligen por perfil de modelo con `"harness": "pi"` o `"harness": "opencode"`. El commander también puede correr en [Pi](/es/docs/guides/pi-commander) o en [OpenCode](/es/docs/guides/opencode-commander) (`vx init --commander`). El binario sigue siendo plomería detrás de una única interfaz `Harness`.
+En Claude Code, que es el default, en [Pi](/es/docs/guides/using-pi), en [OpenCode](/es/docs/guides/using-opencode) y en [Antigravity (`agy`)](/es/docs/guides/using-agy), que se eligen por perfil de modelo con `"harness": "pi"`, `"opencode"` o `"agy"`. Cualquier perfil puede además declarar una cadena `fallback` en [`models.json`](/es/docs/reference/models-json) para pasar automáticamente a otro harness o modelo si el principal queda sin cuota, sin auth o sin binario disponible. El commander también puede correr en [Pi](/es/docs/guides/pi-commander), [OpenCode](/es/docs/guides/opencode-commander) o [Antigravity (`agy`)](/es/docs/guides/agy-commander) (`vx init --commander`). El binario sigue siendo plomería detrás de una única interfaz `Harness`.
 
 ## ¿Puedo correrlo desde la app de escritorio de Herdr?
 
@@ -17,7 +17,7 @@ Sí, de forma experimental. Iniciá el commander desde una terminal de la app y 
 
 ## ¿Tengo que aprender comandos?
 
-No. Le hablás al commander, en Claude Code por defecto (o en Pi u OpenCode), y él corre `vx` por vos. La [referencia del CLI](/es/docs/reference/cli) es para cuando quieras manejarlo a mano.
+No. Le hablás al commander, en Claude Code por defecto (o en Pi, OpenCode o Antigravity), y él corre `vx` por vos. La [referencia del CLI](/es/docs/reference/cli) es para cuando quieras manejarlo a mano.
 
 ## ¿vexillum abre pull requests?
 
@@ -25,11 +25,11 @@ No por defecto. `vx land` mergea localmente. `vx ship` corre el pipeline tribuna
 
 ## ¿Es seguro dejar correr a los soldiers?
 
-Tratalos como una sesión desatendida con tus credenciales. Corren con todos los permisos (`--dangerously-skip-permissions` en Claude Code, sin prompts de permisos en Pi, `--auto` en OpenCode), sin sandbox. El camp aísla sus commits; tu aprobación antes de aterrizar es el control. No despaches donde leer secretos sea un problema.
+Tratalos como una sesión desatendida con tus credenciales. Corren con todos los permisos (`--dangerously-skip-permissions` en Claude Code y Antigravity (`agy`), sin prompts de permisos en Pi, `--auto` en OpenCode), sin sandbox. El camp aísla sus commits; tu aprobación antes de aterrizar es el control. No despaches donde leer secretos sea un problema.
 
-## ¿Qué pasa si un soldier se cae, o se reinicia mi máquina?
+## ¿Qué pasa si un soldier se cae, se queda sin cuota o se reinicia mi máquina?
 
-El estado es JSON en disco. Una tarea cuyo pane se confirma desaparecido pasa a `interrupted`, con su trabajo commiteado todavía en el camp. Ver [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted).
+El estado es JSON en disco. Una tarea cuyo pane se confirma desaparecido pasa a `interrupted`, con su trabajo commiteado todavía en el camp. Si un harness falla por cuota, suscripción impaga, rate limit o auth y el perfil tiene una cadena `fallback` sana (sin trabajo parcial que perder en el camp), vexillum guarda un cooldown en `harness-health.json` y relanza automáticamente en el siguiente perfil; si no, la tarea queda `failed` con el detalle y podés relanzarla en otro perfil con `vx redispatch <task-id> --profile <name>`. Ver [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted).
 
 ## ¿Pueden correr dos proyectos a la vez?
 

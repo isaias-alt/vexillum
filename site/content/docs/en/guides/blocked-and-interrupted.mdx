@@ -1,6 +1,6 @@
 ---
 title: Blocked and interrupted
-description: What to do when a soldier asks a question, or disappears.
+description: What to do when a soldier asks a question, disappears, or fails because its harness hit quota, billing, or auth limits.
 ---
 
 ## Blocked: the soldier asked something
@@ -17,6 +17,8 @@ vx decide <task-id> "Use the existing helper"
 A Pi soldier has no question selector. It asks through an `ask_user` tool that vexillum gives it, and your answer (an option's exact text or number, or any text) is written to the file that tool waits on; nothing is typed into its pane. When it asked with a plain `needs-decision:` line instead, the answer is typed as text: write the answer itself, not an option number. See [Using Pi](/docs/guides/using-pi).
 
 An OpenCode soldier is answered with key presses on the screens vexillum recognizes (a permission prompt, a question form) and as text otherwise; `always allow` is never chosen for you. See [Using OpenCode](/docs/guides/using-opencode).
+
+An Antigravity (`agy`) soldier has no question selector overlay. When it ends its turn with a `needs-decision:` line, `vx decide` delivers your answer as plain text: write the answer itself, not an option number. See [Using Antigravity (agy)](/docs/guides/using-agy).
 
 Only a `blocked` task can be answered. If its pane is actually gone, `decide` marks it `interrupted` and refuses.
 
@@ -47,7 +49,23 @@ Then, only if you want the task redone:
 vx redispatch <task-id>
 ```
 
-This is re-dispatch, **not resumption**. It discards the old camp (uncommitted changes and unlanded commits included), creates a fresh one and relaunches the original prompt. Nothing of the dead soldier's partial work or session is recovered. Because it is destructive, the commander tells you what it found in the camp and asks before running it. Only `interrupted` tasks can be re-dispatched. Redispatch does not touch the browser: if a soldier drove your browser (for example through a Chrome extension), the tabs it opened stay there until you close them.
+This is re-dispatch, **not resumption**. It discards the old camp (uncommitted changes and unlanded commits included), creates a fresh one and relaunches the original prompt. Nothing of the dead soldier's partial work or session is recovered. Because it is destructive, the commander tells you what it found in the camp and asks before running it. Only `interrupted` and `failed` tasks can be re-dispatched. Pass `--profile <name>` to switch the task to another profile or harness when re-dispatching. Redispatch does not touch the browser: if a soldier drove your browser (for example through a Chrome extension), the tabs it opened stay there until you close them.
+
+## Failed: harness unavailable (quota, billing, auth)
+
+When a soldier cannot run because its harness or provider is unavailable, vexillum classifies the failure deterministically into one of six classes (`quota_exhausted`, `rate_limited`, `unpaid_subscription`, `auth_failed`, `startup_failed`, or `provider_outage`), including OpenCode 2.x quota screens.
+
+1. **Cooldown recorded.** vexillum saves a cooldown in `<project root>/harness-health.json` (guarded by `harness-health.lock`). `auth_failed` and `unpaid_subscription` cool down the whole harness; `quota_exhausted`, `rate_limited`, `provider_outage`, and `startup_failed` cool down that harness+model pair (honoring any parsed `reset_at` timestamp, capped at 7 days). Subsequent dispatches skip cooled-down profiles when a healthy fallback exists. Deleting `harness-health.json` clears active cooldowns immediately; see [Files](/docs/reference/files).
+2. **Automatic fallback when safe.** If the profile declared a `"fallback"` array in [`models.json`](/docs/reference/models-json), `vx dispatch` skips cooled-down or missing-binary profiles and walks the chain on launch failures. For a soldier that was already running, the sentinel automatically fails over to the next healthy fallback **only if the camp passes a fail-closed zero-loss check** (no commits ahead of base, no scout report, and no uncommitted changes): it closes the dead pane and relaunches in the same camp.
+3. **Settling as `failed` otherwise.** If no healthy fallback remains, or the camp already holds commits, a report, or uncommitted edits, the task settles as `failed` with structured `failure` details in [`vx status --json`](/docs/reference/status-json) and wakes the commander.
+
+Before re-dispatching a `failed` task, check its camp the same way as an `interrupted` one so you never discard partial work. Then switch it cleanly to another profile or harness with [`vx redispatch`](/docs/reference/cli/redispatch):
+
+```bash
+vx redispatch <task-id> --profile <other-profile>
+```
+
+`--profile` updates the task's profile, harness, model, effort, and fallback chain, and clears its old harness session and failure record before launching in a fresh camp.
 
 ## Unconfirmed: idle without proof
 

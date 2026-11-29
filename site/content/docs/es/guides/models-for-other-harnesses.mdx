@@ -1,26 +1,26 @@
 ---
 title: Modelos para otros harnesses
-description: Perfiles de ejemplo de models.json para Pi y OpenCode con modelos gratuitos y baratos, y qué ids de modelos se revisaron.
+description: Perfiles de ejemplo de models.json para Pi, OpenCode y Antigravity (agy), catálogos verificados y cadenas de fallback entre harnesses.
 ---
 
-Los perfiles integrados de [models.json](/es/docs/reference/models-json) corren todos en Claude Code. Esta página da perfiles de ejemplo que corren esos mismos tres tipos de trabajo en [Pi](/es/docs/guides/using-pi) u [OpenCode](/es/docs/guides/using-opencode), con un modelo gratuito para los scouts y uno pago y barato para una mission grande. Son ejemplos, no defaults: vexillum no los trae, y los perfiles integrados en el binario no cambian.
+Los perfiles integrados de [models.json](/es/docs/reference/models-json) corren todos en Claude Code. Esta página da perfiles de ejemplo que corren esos mismos tipos de trabajo en [Pi](/es/docs/guides/using-pi), [OpenCode](/es/docs/guides/using-opencode) o [Antigravity (`agy`)](/es/docs/guides/using-agy), y muestra cómo encadenarlos con `fallback` automático entre harnesses. Son ejemplos, no defaults: vexillum no los trae, y los perfiles integrados en el binario no cambian.
 
 <Callout type="warn" title="Un modelo gratuito retiene lo que digan los términos del proveedor, y no da garantías como commander">
-  Un soldier le manda al proveedor tus prompts, los archivos que abre y la salida de los comandos que corre. Lo que los modelos gratuitos de Zen hacen con tus datos está en la documentación del propio OpenCode, leída el 2026-10-19 en la sección Privacy de [opencode.ai/docs/zen](https://opencode.ai/docs/zen/) (la página no imprime versión; estaba instalado OpenCode 2.0.32). Dice que los proveedores siguen una política de retención cero y no entrenan con tus datos, **con excepciones**, y nombra cuatro modelos gratuitos como de retención cero: `glm-5.3-flash-free`, `deepseek-v4.1-flash-free`, `minimax-m3.1-flash-free` y `longcat-2.5-preview-free`. La misma página dice que los gratuitos lo son por tiempo limitado. Varios otros modelos gratuitos figuran como que recolectan datos para mejorar el modelo (Big Pickle, Exo Free, MiMo, los Nemotron) o como que los retienen 30 días (LL Alpha Free, Beam Free). Un modelo gratuito que la página no menciona, como `space-bunny-free` o `cat-jam-free`, no está documentado como de retención cero: tratalo como si registrara todo. Los términos cambian, así que releé la página antes de usar uno, y no uses un modelo gratuito con código privado o propietario, ni en una máquina cuyos archivos o entorno guarden secretos.
+  Un soldier le manda al proveedor tus prompts, los archivos que abre y la salida de los comandos que corre. Lo que los modelos gratuitos de Zen hacen con tus datos está en la documentación del propio OpenCode ([opencode.ai/docs/zen](https://opencode.ai/docs/zen/)): dice que los proveedores siguen una política de retención cero y no entrenan con tus datos, **con excepciones**, y que los gratuitos lo son por tiempo limitado. De los modelos gratuitos presentes en el catálogo de `opencode models` (revisado el 2026-11-29), `opencode/deepseek-v4.1-flash-free` figura como de retención cero en los docs de Zen. Varios otros gratuitos figuran como que recolectan datos para mejorar el modelo (`opencode/big-pickle`, `opencode/mimo-v2.6-flash-free`, los `nemotron-3.5-*`) o como que los retienen 30 días (`opencode/beam-free`), y cualquier modelo gratuito que la página no documente como de retención cero (como `flint-40b-free`, `hy4-flash-free`, `iceman-free`, `seaglass-alpha-free` o `tidepool-alpha-free`) tratalo como si registrara todo. Los términos cambian, así que releé la página antes de usar uno, y no uses un modelo gratuito con código privado o propietario, ni en una máquina cuyos archivos o entorno guarden secretos.
 
   Un modelo gratuito como **commander** es peor que como soldier: el commander lee tus pedidos y las reglas del proyecto, corre `vx` con su propio criterio y decide qué aterrizar. Los modelos gratuitos pueden ser poco confiables para llamar herramientas y para seguir reglas largas, y acá no se revisó nada sobre cómo se comporta ninguno en ese rol. Usá uno como commander solo en trabajo que puedas permitirte rehacer.
 </Callout>
 
 ## OpenCode
 
-Escribí esto en `.vexillum/models.json` (o en el `~/.vexillum/models.json` global). También está en el repositorio como `docs/examples/models.opencode.json`.
+Escribí esto en `.vexillum/models.json` (o en el `~/.vexillum/models.json` global):
 
 ```json
 {
   "profiles": {
     "scout-facts": {
       "harness": "opencode",
-      "model": "opencode/glm-5.3-flash-free",
+      "model": "opencode/deepseek-v4.1-flash-free",
       "effort": "low"
     },
     "scout-judgment": {
@@ -43,9 +43,56 @@ En OpenCode, `effort` es solo una etiqueta: se registra en la tarea y nunca se l
 
 | Perfil | Por qué este modelo |
 | --- | --- |
-| `scout-facts` | `opencode/glm-5.3-flash-free`: gratuito, y nombrado de retención cero en la página de Zen. Recuperar datos no pide criterio. |
-| `scout-judgment` | `opencode/deepseek-v4.1-flash-free`: también gratuito y de retención cero, de otra familia de modelos, así que un scout de criterio recibe una segunda opinión de otro modelo. Si alcanza para juzgar está **sin confirmar**. |
-| `mission-big` | `opencode/deepseek-v4-pro`: no es gratuito. En la página de Zen cuesta $1.74 de entrada y $3.48 de salida por millón de tokens (leído el 2026-10-19), contra $0.30 y $1.20 del más barato `opencode/deepseek-v4.1-flash`, que podés poner en su lugar. Si alguno de los dos sostiene una mission grande y ambigua está **sin confirmar**. |
+| `scout-facts` | `opencode/deepseek-v4.1-flash-free`: gratuito y documentado como de retención cero en la página de Zen. Recuperar hechos verificables no pide criterio fino. |
+| `scout-judgment` | `opencode/deepseek-v4.1-flash-free`: mismo modelo gratuito de retención cero si priorizás privacidad; en proyectos públicos donde no importe la retención, también aparecen `opencode/big-pickle` o `opencode/mimo-v2.6-flash-free` (ambos recolectan datos según Zen). Si alcanza para juzgar está **sin confirmar**. |
+| `mission-big` | `opencode/deepseek-v4-pro`: no es gratuito (o `opencode/deepseek-v4.1-flash`, más barato). Si alguno de los dos sostiene una mission grande y ambigua está **sin confirmar**. |
+
+Catálogo completo de modelos gratuitos listados por `opencode models` el 2026-11-29 (verificá el tuyo y la política de retención antes de usarlos):
+
+- **Retención cero (según docs de Zen):** `opencode/deepseek-v4.1-flash-free`.
+- **Otros gratuitos listados (retienen o recolectan datos, o sin garantía documentada de retención cero):** `opencode/big-pickle`, `opencode/mimo-v2.6-flash-free`, `opencode/beam-free`, `opencode/flint-40b-free`, `opencode/hy4-flash-free`, `opencode/iceman-free`, `opencode/nemotron-3.5-lightning-free`, `opencode/nemotron-3.5-super-vl-free`, `opencode/seaglass-alpha-free`, `opencode/tidepool-alpha-free`.
+
+## Antigravity (`agy`)
+
+Google Antigravity CLI (`agy`) acepta slugs de modelo de `agy models` mediante `--model` y niveles de effort (`low`, `medium`, `high`, `xhigh`, `max`) mediante `--effort`. Mirá [Usar Antigravity (`agy`)](/es/docs/guides/using-agy#agregar-un-perfil):
+
+```json
+{
+  "profiles": {
+    "agy-scout-facts": {
+      "harness": "agy",
+      "model": "gemini-3.8-flash-low",
+      "effort": "low",
+      "when": "Scout cuya pregunta se reduce a hechos verificables, corrido en Antigravity CLI."
+    },
+    "agy-scout-judgment": {
+      "harness": "agy",
+      "model": "gemini-4-neon-medium",
+      "effort": "medium",
+      "when": "Scout que requiere criterio, corrido en Antigravity CLI."
+    },
+    "agy-mission-big": {
+      "harness": "agy",
+      "model": "gemini-4-neon-high",
+      "effort": "high",
+      "when": "Mission grande o ambigua, corrida en Antigravity CLI."
+    }
+  }
+}
+```
+
+Slugs listados por `agy models` en **`agy` 1.5.16** (revisado el 2026-11-29):
+
+| Familia | Slugs disponibles |
+| --- | --- |
+| Gemini 3.8 Flash | `gemini-3.8-flash-low`, `gemini-3.8-flash-medium`, `gemini-3.8-flash-high` |
+| Gemini 4 Carbon | `gemini-4-carbon-low`, `gemini-4-carbon-medium`, `gemini-4-carbon-high` |
+| Gemini 4 Argon | `gemini-4-argon-low`, `gemini-4-argon-medium`, `gemini-4-argon-high` |
+| Gemini 4 Neon | `gemini-4-neon-low`, `gemini-4-neon-medium`, `gemini-4-neon-high`, `gemini-4-neon-xhigh` |
+| Gemini 4 Hydrogen | `gemini-4-hydrogen-low`, `gemini-4-hydrogen-medium`, `gemini-4-hydrogen-high`, `gemini-4-hydrogen-xhigh` |
+| Gemini Pro Orchestrator | `gemini-pro-orchestrator-neon`, `gemini-pro-orchestrator`, `gemini-pro-orchestrator-argon` |
+
+El catálogo exacto de `agy` depende de tu plan, tu modo de auth (`GEMINI_API_KEY` con `"modelProvider": "gemini"`, `AGY_ADC_AUTH=true`, o gateway) y tu versión. Corré `agy models` antes de copiar un slug.
 
 ## Pi
 
@@ -73,25 +120,51 @@ Pi elige un modelo como `provider/id`, y `effort` es un nivel de thinking que se
 }
 ```
 
-Los modelos gratuitos de Zen solo funcionan dentro del cliente de OpenCode: un pedido que venga de cualquier otro lado, Pi incluido, se rechaza con `403 OpenCode's free tier can only be used from within OpenCode`. Por eso en Pi los scouts usan `opencode/deepseek-v4.1-flash`, el hermano pago del modelo gratuito de DeepSeek ($0.30 de entrada y $1.20 de salida por millón de tokens en la página de Zen, leído el 2026-10-19), y `opencode/glm-5.3-flash-free` ni siquiera está en el catálogo de Pi. Pi ajusta (clamp) un nivel de thinking que el modelo no soporta, así que `high` en un modelo que se queda más abajo corre en el nivel más cercano que tiene. Mirá [Usar Pi](/es/docs/guides/using-pi#agregar-un-perfil).
+Los modelos gratuitos de Zen solo funcionan dentro del cliente de OpenCode: un pedido que venga de cualquier otro lado, Pi incluido, se rechaza con `403 OpenCode's free tier can only be used from within OpenCode`. Por eso en Pi los scouts usan `opencode/deepseek-v4.1-flash`, el hermano pago del modelo gratuito de DeepSeek. Pi ajusta (clamp) un nivel de thinking que el modelo no soporta, así que `high` en un modelo que se queda más abajo corre en el nivel más cercano que tiene. Mirá [Usar Pi](/es/docs/guides/using-pi#agregar-un-perfil).
+
+## Cadenas de fallback entre harnesses
+
+Cualquier perfil en [`models.json`](/es/docs/reference/models-json) puede declarar un array opcional `"fallback"` con otros nombres de perfiles. vexillum valida la cadena al cargar: todos los perfiles destino tienen que existir, ninguno puede ser `"default"`, y no se permiten duplicados ni ciclos.
+
+```json
+{
+  "profiles": {
+    "scout-facts": {
+      "fallback": ["scout-facts-agy", "scout-facts-oc"]
+    },
+    "scout-facts-agy": {
+      "harness": "agy",
+      "model": "gemini-3.8-flash-low",
+      "effort": "low",
+      "when": "Respaldo de scout en Antigravity CLI cuando Claude no está disponible."
+    },
+    "scout-facts-oc": {
+      "harness": "opencode",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "effort": "low",
+      "when": "Respaldo de scout en OpenCode gratuito de retención cero."
+    }
+  }
+}
+```
+
+Cómo actúa el failover determinista:
+
+1. **En `vx dispatch`**: si el perfil principal está en cooldown activo en `harness-health.json` o le falta el binario en `PATH`, vexillum saltea ese candidato y elige el siguiente perfil sano de `fallback`. Si falla el arranque con un error clasificado de indisponibilidad, avanza por la cadena automáticamente.
+2. **En el sentinel**: si un soldier ya lanzado choca contra una falla clasificada de indisponibilidad (`quota_exhausted`, `rate_limited`, `unpaid_subscription`, `auth_failed`, `startup_failed` o `provider_outage`, incluidas las pantallas de cuota de OpenCode 2.x), tiene perfiles sanos sin probar en su `fallback_chain` **y** el camp pasa la verificación estricta de pérdida cero (sin commits por delante de su base, sin reporte de scout y sin cambios sin commitear), el sentinel registra el cooldown, cierra el pane caído y relanza la tarea determinísticamente en el siguiente perfil sano reutilizando el mismo camp.
+3. **Si ya hubo trabajo parcial o se agotó la cadena**: el sentinel nunca descarta trabajo del camp; asienta la tarea como `failed` con el detalle estructurado en `failure` y despierta al commander para que revises el camp y, si querés, relances en otro perfil con `vx redispatch <task-id> --profile <name>`. Ver [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted#failed-el-harness-no-estuvo-disponible).
 
 ## Qué se revisó, y cuándo
 
-Las dos listas se leyeron el 2026-10-19 bajo un **`HOME` y directorios `XDG_*` descartables**, nunca los reales, porque cualquier comando `opencode` arranca el servicio en segundo plano de su `HOME`.
+- **2026-11-29**: se verificaron los catálogos actuales con `opencode models` y `agy models` (`agy` 1.5.16). Los modelos se agregan y se retiran seguido, y los gratuitos lo son por tiempo limitado: corré siempre `opencode models`, `agy models` o `pi --list-models` con tus propias credenciales antes de copiar un id.
+- **2026-10-19**: se revisó `pi --list-models` (Pi 1.3.0) en un entorno descartable con `OPENCODE_API_KEY` definida; `opencode/deepseek-v4.1-flash` y `opencode/deepseek-v4-pro` figuraban en el catálogo de Pi.
 
-| Id del modelo | `opencode models`, OpenCode 2.0.32 | `pi --list-models`, Pi 1.3.0 |
-| --- | --- | --- |
-| `opencode/glm-5.3-flash-free` | listado | no listado |
-| `opencode/deepseek-v4.1-flash-free` | listado | listado |
-| `opencode/deepseek-v4.1-flash` | listado con `OPENCODE_API_KEY` definida | listado con `OPENCODE_API_KEY` definida |
-| `opencode/deepseek-v4-pro` | listado con `OPENCODE_API_KEY` definida | listado con `OPENCODE_API_KEY` definida |
-
-OpenCode lista los gratuitos sin ninguna clave. En Pi, `pi --list-models` no muestra nada hasta que un provider tiene credenciales, así que la lista de Pi se leyó con una `OPENCODE_API_KEY` falsa: prueba que el catálogo tiene el id, no que un pedido sería aceptado. `minimax-m3.1-flash-free` apareció en la lista de OpenCode solo con una clave de Zen definida. Corré vos los mismos dos comandos, con tus propias credenciales, antes de copiar un id: los modelos se agregan y se retiran seguido, y los gratuitos lo son por tiempo limitado.
-
-No se midió nada sobre velocidad, confiabilidad al llamar herramientas ni calidad. Se reportó en el upstream un problema con las llamadas a herramientas de DeepSeek V4 en Zen ([anomalyco/opencode#36354](https://github.com/anomalyco/opencode/issues/36354), cerrado) y no se volvió a revisar contra 2.0.32 acá.
+No se midió nada sobre velocidad, confiabilidad al llamar herramientas ni calidad entre modelos.
 
 ## Relacionado
 
 - [models.json](/es/docs/reference/models-json)
 - [Usar Pi](/es/docs/guides/using-pi) y [Pi como commander](/es/docs/guides/pi-commander)
 - [Usar OpenCode](/es/docs/guides/using-opencode) y [OpenCode como commander](/es/docs/guides/opencode-commander)
+- [Usar Antigravity (`agy`)](/es/docs/guides/using-agy) y [Antigravity (`agy`) como commander](/es/docs/guides/agy-commander)
+- [Blocked e interrupted](/es/docs/guides/blocked-and-interrupted)

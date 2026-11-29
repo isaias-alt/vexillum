@@ -1,0 +1,103 @@
+---
+title: Using Antigravity (agy)
+description: Run a model profile's soldiers on Google Antigravity CLI (agy) instead of Claude Code, with model slugs, effort levels, and automatic fallback.
+---
+
+<Callout type="info" title="On the hc backend">
+  `herdr integration install antigravity-cli` is for the herdr TUI. Under the experimental Herdr app backend (`hc`), vexillum maps `"agy"`, `"antigravity"` and `"antigravity-cli"` to the `agy` harness, though live `agy` soldier runs under `hc` have not been verified yet. See [Run from the Herdr app](/docs/guides/herdr-app-backend).
+</Callout>
+
+A model profile can name a **harness**, the agent CLI its soldiers run on. Claude Code is the default. With `"harness": "agy"` the soldiers of that profile run on Google Antigravity CLI (`agy`). The commander stays in Claude Code unless you choose otherwise (see [Antigravity as the commander](/docs/guides/agy-commander)), and a task keeps its harness through `vx redispatch`, `vx prompt`, `vx decide`, `vx land` and `vx strike` (unless you switch it with `vx redispatch --profile <name>`).
+
+This page describes what was verified against **Antigravity CLI 1.5.16** (`agy --version` starting with `1.`). For example profiles across harnesses, see [Models for other harnesses](/docs/guides/models-for-other-harnesses).
+
+<Callout type="warn" title="Consumer Google OAuth vs GEMINI_API_KEY or GCP ADC">
+  Google states that third-party orchestration on a consumer Google OAuth login is unsupported and may risk account suspension. `vx doctor` warns (without blocking) when `agy` appears to use consumer OAuth, and recommends `GEMINI_API_KEY` with `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`, or GCP Application Default Credentials (`AGY_ADC_AUTH=true`). Like Claude Code in vexillum, an `agy` soldier runs with `--dangerously-skip-permissions` and has full host access under your OS user.
+</Callout>
+
+## Set it up
+
+1. Install Antigravity CLI (`agy`) and authenticate it. Prefer `GEMINI_API_KEY` with `"modelProvider": "gemini"` in `~/.gemini/antigravity-cli/settings.json`, or `AGY_ADC_AUTH=true`. Run `agy models` to list the model slugs your account can run.
+2. Install herdr's integration so herdr reads an `agy` soldier's state (`working`, `idle`, `blocked`) from `agy` itself instead of from the screen:
+
+   ```bash
+   herdr integration install antigravity-cli
+   ```
+
+3. Run `vx doctor`. When a profile selects `agy`, an `agy` binary is on your `PATH`, or `agy` is a configured commander, it checks the binary, `agy --version`, `herdr integration status` (`antigravity-cli`), and reports the non-blocking auth posture check. Missing pieces only warn unless `agy` is a project commander.
+
+## Add a profile
+
+Add a profile with `"harness": "agy"` to `.vexillum/models.json` (or the global `~/.vexillum/models.json`):
+
+```json
+{
+  "profiles": {
+    "agy-scout": {
+      "model": "gemini-3.8-flash-low",
+      "effort": "low",
+      "when": "Scout whose question reduces to verifiable facts, run on Antigravity.",
+      "harness": "agy"
+    },
+    "agy-mission": {
+      "model": "gemini-4-neon-high",
+      "effort": "high",
+      "when": "Mission run on Antigravity with Gemini 4 Neon.",
+      "harness": "agy"
+    }
+  }
+}
+```
+
+```bash
+vx dispatch "which flags does the build script accept?" --kind scout --profile agy-scout
+```
+
+On an `agy` profile the two fields mean:
+
+| Field | Value | Passed to `agy` as |
+| --- | --- | --- |
+| `model` | a model slug from `agy models`, such as `gemini-3.8-flash-low`, `gemini-4-carbon-medium` or `gemini-4-neon-high` | `--model <slug>` |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max` | `--effort <level>` |
+
+vexillum validates the **shape** of `model` (no whitespace, no leading dash) and checks that `effort` is one of those five levels. Available slugs depend on your account and provider, so `agy` itself reports an unavailable model at launch. See `docs/examples/models.agy.json` in the repository for a full example with a cross-harness fallback chain.
+
+## What differs from a Claude Code soldier
+
+| Topic | Claude Code soldier | Antigravity (`agy`) soldier |
+| --- | --- | --- |
+| Permissions | `--dangerously-skip-permissions` | `--dangerously-skip-permissions`. Landing (`vx land`) remains the approval gate: nothing reaches your project's history until you approve it. |
+| Workspace trust | vexillum dismisses Claude's "trust this folder" dialog | vexillum automatically accepts `agy`'s Workspace Trust prompt when opening a fresh camp worktree. |
+| Model and effort | `--model` and `--effort` | `--model <slug>` and `--effort <low\|medium\|high\|xhigh\|max>` |
+| Rules | `CLAUDE.md`, which imports `AGENTS.md` | `agy` reads `AGENTS.md`. Keep the vexillum block in `AGENTS.md`. |
+| Questions | Claude's question selector, answered with a key press | No question selector overlay. When the soldier ends its turn with a `needs-decision:` line, `vx decide` delivers your answer as plain text. |
+| `vx ship` | the tribunal's reviewer and fixer run `claude -p` | they run `agy -p <prompt> --output-format json --dangerously-skip-permissions --disable-slash-commands` on the mission's model and effort |
+
+## Blocked soldiers and automatic fallback
+
+When an `agy` soldier stops to ask a question with a `needs-decision:` line, answer it with [`vx decide`](/docs/reference/cli/decide):
+
+```bash
+vx status
+vx decide <task-id> "Use the existing helper"
+```
+
+Because `agy` does not use Claude Code's selector modal, write the answer text itself rather than an option number. See [Blocked and interrupted](/docs/guides/blocked-and-interrupted).
+
+`agy` profiles also work with `models.json` `"fallback"` chains and per-project cooldowns in `harness-health.json`. If an `agy` soldier hits quota exhaustion, rate limiting, auth failure, billing limits, or an outage before committing work or writing a report, vexillum records the cooldown and deterministically relaunches on the next healthy fallback profile. When no fallback remains (or the camp already holds partial work), the task settles as `failed` and you can re-dispatch it on another profile with [`vx redispatch`](/docs/reference/cli/redispatch):
+
+```bash
+vx redispatch <task-id> --profile <other-profile>
+```
+
+## Verification
+
+Unit and golden tests verify `agy` harness registration, model and effort validation, one-shot JSON envelope parsing, `hc` kind mapping, `vx doctor` checks, and sentinel wake delivery. For the live manual verification steps on a real machine, see `docs/verification/agy-soldier-checklist.md` in the repository.
+
+## Related
+
+- [models.json](/docs/reference/models-json)
+- [Models for other harnesses](/docs/guides/models-for-other-harnesses)
+- [Antigravity as the commander](/docs/guides/agy-commander)
+- [`vx dispatch`](/docs/reference/cli/dispatch), [`vx decide`](/docs/reference/cli/decide) and [`vx doctor`](/docs/reference/cli/doctor)
+- [Blocked and interrupted](/docs/guides/blocked-and-interrupted)
